@@ -33,7 +33,16 @@ results = evaluator.evaluate(
 )
 ```
 
-The evaluator automatically appends `" in {root} {scale}"` to each prompt and runs both major and minor scales for every root.
+The evaluator runs both major and minor scales for every root. Core sends the model the key, the key's scale notes, and your prompt:
+
+```text
+Key: C major
+Scale notes: C, D, E, F, G, A, B
+
+an arpeggiator using only quarter notes.
+```
+
+Results label each case `"{prompt} in {root} {scale}"`. Each case's `messages.json` holds the exact message the model received.
 
 ### Multiple Prompts
 
@@ -311,6 +320,9 @@ Individual results for each generation:
     }
 }
 ```
+
+`prompt` is a readable label for the case, not the model's input. The model's message is saved in `messages.json`.
+
 ### Overall Pass
 
 Overall pass rates use only eligible results as their denominator. Each result persists
