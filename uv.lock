@@ -296,8 +296,8 @@ wheels = [
 
 [[package]]
 name = "conductor-core"
-version = "0.15.4"
-source = { git = "https://github.com/laceyp99/conductor-core.git?rev=v0.15.4#eef7a78a8303b173f024bf89c9023172cb987922" }
+version = "0.16.0"
+source = { git = "https://github.com/laceyp99/conductor-core.git?rev=v0.16.0#7edd1d646b3fce49f71b04c4d34e4103e920211e" }
 dependencies = [
     { name = "mido" },
     { name = "pydantic" },
@@ -342,7 +342,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "conductor-core", extras = ["providers"], git = "https://github.com/laceyp99/conductor-core.git?rev=v0.15.4" },
+    { name = "conductor-core", extras = ["providers"], git = "https://github.com/laceyp99/conductor-core.git?rev=v0.16.0" },
     { name = "dash", marker = "extra == 'dashboard'", specifier = "==4.0.0" },
     { name = "dash-bootstrap-components", marker = "extra == 'dashboard'", specifier = "==2.0.4" },
     { name = "mido", specifier = "==1.3.3" },
