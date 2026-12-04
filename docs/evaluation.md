@@ -116,6 +116,31 @@ results = evaluator.evaluate(
 
 The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
 
+### Overriding the System Prompt
+
+Pass `prompt_override` to replace Core's default loop system prompt for every
+task in the run. Everything else, including the user prompt and checks, stays
+the same, so runs that differ only by this value are directly comparable.
+
+```python
+from pathlib import Path
+
+results = evaluator.evaluate(
+    prompts="an arpeggiator using only quarter notes",
+    roots=["C"],
+    models=["qwen3.5:4b"],
+    run_name="prompt_variant_a",
+    prompt_override=Path("prompt_variant_a.txt").read_text(encoding="utf-8"),
+)
+```
+
+When omitted (`None`), Core uses its default prompt. A blank string is
+rejected. The exact text is saved as `prompt_override.txt` in the run
+directory, and `config.json` records `prompt_override_used` and
+`prompt_override_sha256` (the first 12 hex characters of the text's SHA-256)
+so you can compare runs quickly and match each one to the prompt that
+produced it.
+
 ## Output Structure
 
 Each evaluation run creates a timestamped, unique directory beneath Eval's data
@@ -126,6 +151,7 @@ directory (shown here with the default suite root):
 └── 20260210_224954_123456_my_first_eval-<hash>_<uuid16>/
     ├── run.log                    # Eval-owned lifecycle and error log
     ├── config.json                # Full evaluation configuration
+    ├── prompt_override.txt        # Only when prompt_override is set
     ├── summary.json               # Aggregated results + statistics
     ├── core_artifacts/            # Core-owned MIDI, messages, and metadata
     ├── analysis/                  # Created by dashboard export
@@ -194,7 +220,9 @@ Stores the full configuration used for the run:
     "models": [["OpenAI", "gpt-5"]],
     "tests": ["scale", "duration"],
     "test_reasoning": false,
-    "temperature": 0.0
+    "temperature": 0.0,
+    "prompt_override_used": false,
+    "prompt_override_sha256": null
 }
 ```
 

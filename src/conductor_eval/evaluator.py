@@ -55,10 +55,13 @@ class EvalEngineAdapter:
         self,
         artifact_root: str | Path,
         engine: LoopGenerationEngine | None = None,
+        prompt_override: str | None = None,
     ):
         self.artifact_root = Path(artifact_root)
         self.engine = engine or LoopGenerationEngine(
-            config=EngineConfig.from_defaults(artifact_root=self.artifact_root)
+            config=EngineConfig.from_defaults(
+                artifact_root=self.artifact_root, prompt_override=prompt_override
+            )
         )
 
     def generate(
@@ -238,6 +241,7 @@ class Evaluator:
         test_reasoning: bool = False,
         test_params: dict[str, dict] | None = None,
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
+        prompt_override: str | None = None,
     ) -> dict:
         """
         Run evaluation across all specified combinations.
@@ -253,12 +257,14 @@ class Evaluator:
             test_params: Explicit keyword arguments for named tests. Duration parameters override
                          prompt detection; omitted duration parameters still use keyword detection.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
+            prompt_override: Optional system prompt passed to Core for every task in
+                the run. When None, Core uses its default loop prompt.
 
         Returns:
             dict: Summary of evaluation results.
 
         Raises:
-            ValueError: If run_name is not provided.
+            ValueError: If run_name is not provided, or prompt_override is blank.
         """
         if tests is None:
             tests = ["scale", "duration"]
@@ -270,6 +276,12 @@ class Evaluator:
             or max_cloud_concurrency <= 0
         ):
             raise ValueError("max_cloud_concurrency must be a positive integer")
+        # Core silently uses its default prompt for "", and would send a
+        # whitespace-only string as-is; either way config.json would mislabel the run.
+        if prompt_override is not None and (
+            not isinstance(prompt_override, str) or not prompt_override.strip()
+        ):
+            raise ValueError("prompt_override must be None or a non-empty string")
 
         tests = self._with_required_scale_test(tests)
         test_params = self._validate_test_params(tests, test_params)
@@ -299,9 +311,20 @@ class Evaluator:
                 "test_reasoning": test_reasoning,
                 "temperature": self.temperature,
                 "max_cloud_concurrency": max_cloud_concurrency,
+                "prompt_override_used": prompt_override is not None,
+                "prompt_override_sha256": (
+                    hashlib.sha256(prompt_override.encode("utf-8")).hexdigest()[:12]
+                    if prompt_override is not None
+                    else None
+                ),
             }
             with (run_path / "config.json").open("w", encoding="utf-8") as f:
                 json.dump(config, f, indent=2)
+            if prompt_override is not None:
+                # Exact bytes, so the file hashes to prompt_override_sha256.
+                (run_path / "prompt_override.txt").write_bytes(
+                    prompt_override.encode("utf-8")
+                )
 
             # Generate all task combinations
             tasks = self._generate_tasks(
@@ -333,13 +356,16 @@ class Evaluator:
                         tests,
                         logger,
                         max_cloud_concurrency,
+                        prompt_override,
                     )
                 )
                 all_results.extend(async_results)
 
             # Run sync tasks (Ollama)
             if sync_tasks:
-                sync_results = self._run_sync_batch(sync_tasks, run_path, tests, logger)
+                sync_results = self._run_sync_batch(
+                    sync_tasks, run_path, tests, logger, prompt_override
+                )
                 all_results.extend(sync_results)
 
             # Generate and save summary
@@ -862,6 +888,7 @@ class Evaluator:
         tests_to_run: list[str],
         logger: logging.Logger,
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
+        prompt_override: str | None = None,
     ) -> list[dict]:
         """
         Run cloud tasks with an independent concurrency cap for each provider.
@@ -901,6 +928,7 @@ class Evaluator:
                     run_path=run_path,
                     tests_to_run=tests_to_run,
                     logger=logger,
+                    prompt_override=prompt_override,
                 )
 
         with Live(table, console=self.console, refresh_per_second=2) as live:
@@ -983,6 +1011,7 @@ class Evaluator:
         run_path: Path,
         tests_to_run: list[str],
         logger: logging.Logger,
+        prompt_override: str | None = None,
     ) -> list[dict]:
         """
         Run tasks synchronously (for Ollama).
@@ -1009,7 +1038,9 @@ class Evaluator:
 
         with Live(table, console=self.console, refresh_per_second=2) as live:
             for task in tasks:
-                result = self._run_single(task, run_path, tests_to_run, logger)
+                result = self._run_single(
+                    task, run_path, tests_to_run, logger, prompt_override
+                )
                 results.append(result)
 
                 # Update table
@@ -1070,6 +1101,7 @@ class Evaluator:
         run_path: Path,
         tests_to_run: list[str],
         logger: logging.Logger | None = None,
+        prompt_override: str | None = None,
     ) -> dict:
         """
         Run single generation, tests, and save results.
@@ -1120,7 +1152,9 @@ class Evaluator:
         # Generate MIDI
         start_time = time.perf_counter()
         try:
-            adapter = EvalEngineAdapter(run_path / "core_artifacts")
+            adapter = EvalEngineAdapter(
+                run_path / "core_artifacts", prompt_override=prompt_override
+            )
             midi_file, messages, cost = adapter.generate(
                 description=original_prompt,
                 key=root,
