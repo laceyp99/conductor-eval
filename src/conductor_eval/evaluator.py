@@ -276,8 +276,8 @@ class Evaluator:
             or max_cloud_concurrency <= 0
         ):
             raise ValueError("max_cloud_concurrency must be a positive integer")
-        # Core treats a blank override as "use the default prompt", which would
-        # silently record a run as overridden when it was not.
+        # Core silently uses its default prompt for "", and would send a
+        # whitespace-only string as-is; either way config.json would mislabel the run.
         if prompt_override is not None and (
             not isinstance(prompt_override, str) or not prompt_override.strip()
         ):

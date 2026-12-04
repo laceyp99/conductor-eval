@@ -228,7 +228,9 @@ def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path)
     assert created_handler.stream is None
 
 
-def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path):
+# Cloud and Ollama tasks reach _run_single through different batch runners.
+@pytest.mark.parametrize("provider", ["Ollama", "OpenAI"])
+def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, provider):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     override = "You write tiny loops."
     system_prompts = []
@@ -241,7 +243,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path):
         "conductor_core.engine.routing.generate_midi", fake_generate_midi
     )
     monkeypatch.setattr(
-        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
+        evaluator, "_resolve_models", lambda models, logger: [(provider, "local")]
     )
 
     evaluator.evaluate(

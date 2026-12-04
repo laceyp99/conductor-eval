@@ -123,12 +123,14 @@ task in the run. Everything else, including the user prompt and checks, stays
 the same, so runs that differ only by this value are directly comparable.
 
 ```python
+from pathlib import Path
+
 results = evaluator.evaluate(
     prompts="an arpeggiator using only quarter notes",
     roots=["C"],
     models=["qwen3.5:4b"],
     run_name="prompt_variant_a",
-    prompt_override=open("prompt_variant_a.txt", encoding="utf-8").read(),
+    prompt_override=Path("prompt_variant_a.txt").read_text(encoding="utf-8"),
 )
 ```
 
