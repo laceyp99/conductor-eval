@@ -320,6 +320,11 @@ class Evaluator:
             }
             with (run_path / "config.json").open("w", encoding="utf-8") as f:
                 json.dump(config, f, indent=2)
+            if prompt_override is not None:
+                # Exact bytes, so the file hashes to prompt_override_sha256.
+                (run_path / "prompt_override.txt").write_bytes(
+                    prompt_override.encode("utf-8")
+                )
 
             # Generate all task combinations
             tasks = self._generate_tasks(

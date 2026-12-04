@@ -262,6 +262,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
         config["prompt_override_sha256"]
         == (hashlib.sha256(override.encode("utf-8")).hexdigest()[:12])
     )
+    assert (run_path / "prompt_override.txt").read_bytes() == override.encode("utf-8")
 
 
 class RecordingEngine:

@@ -135,9 +135,10 @@ results = evaluator.evaluate(
 ```
 
 When omitted (`None`), Core uses its default prompt. A blank string is
-rejected. The prompt text itself is not saved; `config.json` records
-`prompt_override_used` and `prompt_override_sha256` (the first 12 hex
-characters of the text's SHA-256) so you can match a run to the prompt that
+rejected. The exact text is saved as `prompt_override.txt` in the run
+directory, and `config.json` records `prompt_override_used` and
+`prompt_override_sha256` (the first 12 hex characters of the text's SHA-256)
+so you can compare runs quickly and match each one to the prompt that
 produced it.
 
 ## Output Structure
@@ -150,6 +151,7 @@ directory (shown here with the default suite root):
 └── 20260210_224954_123456_my_first_eval-<hash>_<uuid16>/
     ├── run.log                    # Eval-owned lifecycle and error log
     ├── config.json                # Full evaluation configuration
+    ├── prompt_override.txt        # Only when prompt_override is set
     ├── summary.json               # Aggregated results + statistics
     ├── core_artifacts/            # Core-owned MIDI, messages, and metadata
     ├── analysis/                  # Created by dashboard export
