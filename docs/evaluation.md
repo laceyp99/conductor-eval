@@ -116,6 +116,28 @@ results = evaluator.evaluate(
 
 The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
 
+### Overriding the System Prompt
+
+Pass `prompt_override` to replace Core's default loop system prompt for every
+task in the run. Everything else, including the user prompt and checks, stays
+the same, so runs that differ only by this value are directly comparable.
+
+```python
+results = evaluator.evaluate(
+    prompts="an arpeggiator using only quarter notes",
+    roots=["C"],
+    models=["qwen3.5:4b"],
+    run_name="prompt_variant_a",
+    prompt_override=open("prompt_variant_a.txt", encoding="utf-8").read(),
+)
+```
+
+When omitted (`None`), Core uses its default prompt. A blank string is
+rejected. The prompt text itself is not saved; `config.json` records
+`prompt_override_used` and `prompt_override_sha256` (the first 12 hex
+characters of the text's SHA-256) so you can match a run to the prompt that
+produced it.
+
 ## Output Structure
 
 Each evaluation run creates a timestamped, unique directory beneath Eval's data
@@ -194,7 +216,9 @@ Stores the full configuration used for the run:
     "models": [["OpenAI", "gpt-5"]],
     "tests": ["scale", "duration"],
     "test_reasoning": false,
-    "temperature": 0.0
+    "temperature": 0.0,
+    "prompt_override_used": false,
+    "prompt_override_sha256": null
 }
 ```
 

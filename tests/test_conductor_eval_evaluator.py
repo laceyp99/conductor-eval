@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import threading
@@ -109,7 +110,7 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
         marker = kwargs["resolved_models"][0][1]
         return [{"provider": "Ollama", "model": marker, "marker": marker}]
 
-    def run_single(task, run_path, tests_to_run, logger):
+    def run_single(task, run_path, tests_to_run, logger, prompt_override=None):
         task_barrier.wait(timeout=5)
         logger.info("Running task marker=%s", task["marker"])
         return {
@@ -225,6 +226,40 @@ def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path)
     assert created_logger.name not in logging.Logger.manager.loggerDict
     assert not created_logger.handlers
     assert created_handler.stream is None
+
+
+def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    override = "You write tiny loops."
+    system_prompts = []
+
+    def fake_generate_midi(**kwargs):
+        system_prompts.append(kwargs["system_prompt"])
+        raise RuntimeError("stop before any provider call")
+
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_midi", fake_generate_midi
+    )
+    monkeypatch.setattr(
+        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
+    )
+
+    evaluator.evaluate(
+        prompts="warm loop",
+        roots=["C"],
+        models="local",
+        run_name="override",
+        prompt_override=override,
+    )
+
+    assert system_prompts == [override, override]  # C major and C minor
+    run_path = next((tmp_path / "evaluations").iterdir())
+    config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
+    assert config["prompt_override_used"] is True
+    assert (
+        config["prompt_override_sha256"]
+        == (hashlib.sha256(override.encode("utf-8")).hexdigest()[:12])
+    )
 
 
 class RecordingEngine:
@@ -791,7 +826,7 @@ def test_summary_separates_all_outcomes_and_excludes_noneligible_results(tmp_pat
 
 def test_rate_limit_error_is_persisted_as_distinct_outcome(monkeypatch, tmp_path):
     class RateLimitedAdapter:
-        def __init__(self, output_dir):
+        def __init__(self, output_dir, prompt_override=None):
             self.output_dir = output_dir
 
         def generate(self, **kwargs):
@@ -956,7 +991,7 @@ def test_failed_generation_records_attempt_latency_and_contextual_log(
     monkeypatch, tmp_path
 ):
     class FailingAdapter:
-        def __init__(self, output_dir):
+        def __init__(self, output_dir, prompt_override=None):
             self.output_dir = output_dir
 
         def generate(self, **kwargs):
@@ -1009,7 +1044,7 @@ def test_failed_generation_records_attempt_latency_and_contextual_log(
 
 def test_run_log_excludes_task_success_telemetry(monkeypatch, tmp_path):
     class SuccessfulAdapter:
-        def __init__(self, output_dir):
+        def __init__(self, output_dir, prompt_override=None):
             self.output_dir = output_dir
 
         def generate(self, **kwargs):
