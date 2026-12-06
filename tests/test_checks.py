@@ -4,6 +4,8 @@ from mido import Message, MidiFile, MidiTrack
 from conductor_eval.checks import (
     chord_event_positions_test,
     chord_progression_test,
+    chord_release_test,
+    chord_spans_test,
     duration_test,
     harmonic_rhythm_test,
     monophony_test,
@@ -14,6 +16,8 @@ from conductor_eval.checks import (
 PROGRESSION = ["I", "V", "vi", "IV"]
 EXPECTED_ONSETS = [0, 4, 8, 12]
 EXPECTED_ENDS = [4, 8, 12, 16]
+MAJOR_CHORDS = [[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]]
+WHOLE_BAR_SPANS = {"beats_per_chord": 4, "chord_count": 4}
 
 
 def make_midi(*tracks):
@@ -324,3 +328,102 @@ def test_chord_progression_strict_mode_rejects_extension():
 
     assert result["passed"] is False
     assert result["bars"][0]["extra_pitch_classes"] == [11]
+
+
+def rolled_chord_notes(chords, beats_per_chord=4):
+    """Roll each chord up one sixteenth per tone; every tone ends at the span end."""
+    return [
+        (pitch, span * beats_per_chord + tone * 0.25, (span + 1) * beats_per_chord)
+        for span, chord in enumerate(chords)
+        for tone, pitch in enumerate(chord)
+    ]
+
+
+def test_rolled_chords_pass_span_checks_but_not_exact_onsets():
+    midi = make_timed_midi(rolled_chord_notes(MAJOR_CHORDS))
+
+    assert chord_spans_test(midi, **WHOLE_BAR_SPANS)["passed"] is True
+    assert chord_release_test(midi, **WHOLE_BAR_SPANS)["passed"] is True
+    assert (
+        harmonic_rhythm_test(midi, expected_onsets=EXPECTED_ONSETS)["passed"] is False
+    )
+
+
+def test_chord_spans_ignores_notes_held_from_earlier_span():
+    # C major rings through both spans; only D starts in the second span.
+    notes = [(60, 0, 8), (64, 0, 8), (67, 0, 8), (62, 4, 8)]
+    midi = make_timed_midi(notes)
+
+    result = chord_spans_test(midi, beats_per_chord=4, chord_count=2)
+
+    assert result["passed"] is False
+    assert [span["max_voices"] for span in result["spans"]] == [3, 1]
+
+
+def test_chord_spans_fails_empty_half_bar_spans():
+    midi = make_timed_midi(block_chord_notes(MAJOR_CHORDS))
+
+    result = chord_spans_test(midi, beats_per_chord=2, chord_count=8)
+
+    assert result["passed"] is False
+    assert [s["span"] for s in result["spans"] if not s["passed"]] == [2, 4, 6, 8]
+
+
+def test_chord_release_reports_second_chord_inside_span():
+    notes = block_chord_notes(MAJOR_CHORDS)
+    first_bar = [note for note in notes if note[1] == 0]
+    for note in first_bar:
+        notes.remove(note)
+    notes += [(60, 0, 2), (64, 0, 2), (67, 0, 2), (65, 2, 4), (69, 2, 4), (72, 2, 4)]
+    midi = make_timed_midi(notes)
+
+    spans = chord_spans_test(midi, **WHOLE_BAR_SPANS)
+    release = chord_release_test(midi, **WHOLE_BAR_SPANS)
+
+    assert spans["passed"] is True
+    assert release["passed"] is False
+    assert release["spans"][0]["wrong_end_beats"] == [2.0]
+    assert release["incorrect"] == 3
+
+
+def test_chord_release_rejects_tones_ringing_into_next_span():
+    notes = [
+        (pitch, start, start + 4)
+        for pitch, start, _ in rolled_chord_notes(MAJOR_CHORDS)
+    ]
+    midi = make_timed_midi(notes)
+
+    result = chord_release_test(midi, **WHOLE_BAR_SPANS)
+
+    assert result["passed"] is False
+    assert result["spans"][0]["wrong_end_beats"] == [4.25, 4.5]
+
+
+def test_span_checks_fail_notes_after_last_span():
+    notes = [*block_chord_notes(MAJOR_CHORDS), (60, 16, 17)]
+    midi = make_timed_midi(notes)
+
+    for check in (chord_spans_test, chord_release_test):
+        result = check(midi, **WHOLE_BAR_SPANS)
+        assert result["passed"] is False
+        assert result["outside_notes"] == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"beats_per_chord": 0, "chord_count": 4},
+        {"beats_per_chord": 4, "chord_count": 0},
+        {"beats_per_chord": 4, "chord_count": True},
+        {"beats_per_chord": 4, "chord_count": 1.5},
+    ],
+)
+def test_span_checks_reject_invalid_spans(params):
+    for check in (chord_spans_test, chord_release_test):
+        with pytest.raises(ValueError, match=r"beats_per_chord|chord_count"):
+            check(make_midi(), **params)
+
+
+def test_chord_spans_rejects_invalid_minimum():
+    with pytest.raises(ValueError, match="min_voices"):
+        chord_spans_test(make_midi(), **WHOLE_BAR_SPANS, min_voices=1)

@@ -300,3 +300,125 @@ def chord_event_positions_test(midi, expected_starts, expected_ends):
         "missing_positions": serialize(missing_pairs),
         "unexpected_positions": serialize(unexpected_pairs),
     }
+
+
+def _notes_by_chord_span(midi, beats_per_chord, chord_count):
+    """Group completed notes by the chord span they start in.
+
+    Returns the span length in ticks, one note list per span, the number of
+    notes starting after the last span, and the total number of notes.
+    """
+    if not isinstance(chord_count, int) or isinstance(chord_count, bool):
+        raise ValueError("chord_count must be a positive integer")
+    if chord_count < 1:
+        raise ValueError("chord_count must be a positive integer")
+    span_ticks = beats_to_ticks(beats_per_chord, midi.ticks_per_beat, "beats_per_chord")
+    if span_ticks == 0:
+        raise ValueError("beats_per_chord must be greater than zero")
+
+    spans = [[] for _ in range(chord_count)]
+    outside = 0
+    intervals = extract_note_intervals(midi)
+    for note in intervals:
+        index = note.start_tick // span_ticks
+        if index < chord_count:
+            spans[index].append(note)
+        else:
+            outside += 1
+    return span_ticks, spans, outside, len(intervals)
+
+
+def _span_bounds(index, span_ticks, ticks_per_beat):
+    return {
+        "span": index + 1,
+        "start_beat": ticks_to_beats(index * span_ticks, ticks_per_beat),
+        "end_beat": ticks_to_beats((index + 1) * span_ticks, ticks_per_beat),
+    }
+
+
+def chord_spans_test(midi, beats_per_chord, chord_count, min_voices=3):
+    """Test that every chord span holds a chord that starts inside it.
+
+    A span passes when at least ``min_voices`` of the notes starting inside it
+    sound together at some moment, so block, rolled, and re-struck chords all
+    pass. Notes held over from an earlier span never count toward a later one,
+    and a note starting after the last span fails the check.
+    """
+    if (
+        not isinstance(min_voices, int)
+        or isinstance(min_voices, bool)
+        or min_voices < 2
+    ):
+        raise ValueError("min_voices must be an integer greater than or equal to 2")
+    span_ticks, spans, outside, total = _notes_by_chord_span(
+        midi, beats_per_chord, chord_count
+    )
+
+    span_results = []
+    for index, notes in enumerate(spans):
+        # The most notes sounding together always occurs at some note's start.
+        max_voices = max(
+            (
+                sum(
+                    other.start_tick <= note.start_tick < other.end_tick
+                    for other in notes
+                )
+                for note in notes
+            ),
+            default=0,
+        )
+        span_results.append(
+            {
+                **_span_bounds(index, span_ticks, midi.ticks_per_beat),
+                "notes": len(notes),
+                "max_voices": max_voices,
+                "passed": max_voices >= min_voices,
+            }
+        )
+
+    return {
+        "passed": outside == 0 and all(span["passed"] for span in span_results),
+        "min_voices": min_voices,
+        "total_notes": total,
+        "outside_notes": outside,
+        "spans": span_results,
+    }
+
+
+def chord_release_test(midi, beats_per_chord, chord_count):
+    """Test that every note ends exactly when the chord span it starts in ends.
+
+    Tones may enter late, as in a rolled chord, but all release at the chord
+    change. For block chords this matches an exact duration check. A note
+    starting after the last span has no chord to end with and counts as wrong.
+    """
+    span_ticks, spans, outside, total = _notes_by_chord_span(
+        midi, beats_per_chord, chord_count
+    )
+
+    span_results = []
+    incorrect = outside
+    for index, notes in enumerate(spans):
+        span_end = (index + 1) * span_ticks
+        wrong = [note.end_tick for note in notes if note.end_tick != span_end]
+        incorrect += len(wrong)
+        span_results.append(
+            {
+                **_span_bounds(index, span_ticks, midi.ticks_per_beat),
+                "notes": len(notes),
+                "wrong_end_beats": [
+                    ticks_to_beats(tick, midi.ticks_per_beat)
+                    for tick in sorted(set(wrong))
+                ],
+                "passed": not wrong,
+            }
+        )
+
+    return {
+        "passed": total > 0 and incorrect == 0,
+        "total": total,
+        "correct": total - incorrect,
+        "incorrect": incorrect,
+        "outside_notes": outside,
+        "spans": span_results,
+    }

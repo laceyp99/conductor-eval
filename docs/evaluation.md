@@ -122,8 +122,45 @@ results = evaluator.evaluate(
 | `chord_progression` | Validates diatonic chord pitch classes at fixed harmonic boundaries | None; set `progression` and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
 | `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
 | `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
+| `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
+| `chord_release` | Validates that every note ends when the chord span it starts in ends | None; set `beats_per_chord` and `chord_count` in `test_params` |
 
 The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
+
+### Grading Chord Progressions
+
+`harmonic_rhythm` and `chord_event_positions` grade exact note start
+positions, so only block chords on the expected grid pass. Use them when the
+prompt asks for that, for example "block chords on every beat".
+
+`chord_spans` and `chord_release` grade when the chord changes instead. The
+loop is split into `chord_count` spans of `beats_per_chord` beats, and each
+note belongs to the span it starts in. A note held over from an earlier span
+never counts toward a later one.
+
+- `chord_spans` passes when, in every span, at least `min_voices` of that
+  span's notes sound together at some moment. Block, rolled, and re-struck
+  chords all pass; an empty span or a broken chord that never stacks fails.
+- `chord_release` passes when every note ends exactly at the end of its span.
+  Rolled tones may enter late but release together at the chord change. For
+  block chords this matches `duration`.
+
+```python
+results = evaluator.evaluate(
+    prompts="a chord progression of rolled chords, one whole note each",
+    roots=["C"],
+    models=["qwen3.5:4b"],
+    run_name="rolled_chords",
+    tests=["chord_spans", "chord_release"],
+    test_params={
+        "chord_spans": {"beats_per_chord": 4, "chord_count": 4},
+        "chord_release": {"beats_per_chord": 4, "chord_count": 4},
+    },
+)
+```
+
+For re-struck or rhythmic chords, use `chord_spans` without `chord_release`.
+Neither check reads which chord was played; use `chord_progression` for that.
 
 ### Overriding the System Prompt
 

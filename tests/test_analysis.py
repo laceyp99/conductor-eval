@@ -271,6 +271,16 @@ def test_load_run_flattens_new_check_results(tmp_path):
                 "missing_positions": [{"start_beat": 8.0, "end_beat": 12.0}],
                 "unexpected_positions": [{"start_beat": 8.0, "end_beat": 10.0}],
             },
+            "chord_spans": {
+                "ran": True,
+                "passed": False,
+                "spans": [{"span": 1, "passed": True}, {"span": 2, "passed": False}],
+            },
+            "chord_release": {
+                "ran": True,
+                "passed": False,
+                "spans": [{"span": 1, "passed": False}, {"span": 2, "passed": True}],
+            },
         },
     )
 
@@ -291,6 +301,8 @@ def test_load_run_flattens_new_check_results(tmp_path):
     assert row["chord_event_positions_unexpected"] == [
         {"start_beat": 8.0, "end_beat": 10.0}
     ]
+    assert row["chord_spans_failed_spans"] == [2]
+    assert row["chord_release_failed_spans"] == [1]
 
 
 def test_load_run_uses_persisted_metadata_with_arbitrary_task_directory_names(tmp_path):
@@ -522,6 +534,10 @@ def test_chord_performance_has_empty_state_when_no_chord_checks_ran():
                 "harmonic_rhythm_pass": False,
                 "chord_event_positions_ran": False,
                 "chord_event_positions_pass": False,
+                "chord_spans_ran": False,
+                "chord_spans_pass": False,
+                "chord_release_ran": False,
+                "chord_release_pass": False,
             }
         ]
     )
