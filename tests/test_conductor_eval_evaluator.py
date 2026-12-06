@@ -518,12 +518,13 @@ def test_run_tests_grades_rolled_chord_with_span_checks(tmp_path):
         root="C",
         scale="major",
         prompt="a rolled C major chord",
-        tests=["chord_spans", "chord_release"],
-        test_params={"chord_spans": spans, "chord_release": spans},
+        tests=["chord_spans", "chord_release", "chord_roll"],
+        test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
     )
 
     assert results["chord_spans"]["status"] == "passed"
     assert results["chord_release"]["status"] == "passed"
+    assert results["chord_roll"]["status"] == "passed"
     assert results["overall_pass"] is True
 
 
@@ -536,12 +537,13 @@ def test_run_tests_marks_span_checks_ineligible_for_empty_midi(tmp_path):
         root="C",
         scale="major",
         prompt="a chord progression",
-        tests=["chord_spans", "chord_release"],
-        test_params={"chord_spans": spans, "chord_release": spans},
+        tests=["chord_spans", "chord_release", "chord_roll"],
+        test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
     )
 
     assert results["chord_spans"]["status"] == "ineligible"
     assert results["chord_release"]["status"] == "ineligible"
+    assert results["chord_roll"]["status"] == "ineligible"
     assert results["overall_status"] == "ineligible"
 
 

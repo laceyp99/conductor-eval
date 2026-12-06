@@ -518,6 +518,7 @@ def load_run(run_path):
         chord_event_positions_test = tests.get("chord_event_positions", {})
         chord_spans_test = tests.get("chord_spans", {})
         chord_release_test = tests.get("chord_release", {})
+        chord_roll_test = tests.get("chord_roll", {})
         overall_status = get_overall_status(result)
 
         row = {
@@ -612,7 +613,7 @@ def load_run(run_path):
             "chord_event_positions_unexpected": chord_event_positions_test.get(
                 "unexpected_positions", []
             ),
-            # Chord span and release tests
+            # Chord span, release, and roll tests
             "chord_spans_ran": chord_spans_test.get("ran", False),
             "chord_spans_pass": chord_spans_test.get("passed", False),
             "chord_spans_failed_spans": [
@@ -625,6 +626,13 @@ def load_run(run_path):
             "chord_release_failed_spans": [
                 span["span"]
                 for span in chord_release_test.get("spans", [])
+                if not span.get("passed", False)
+            ],
+            "chord_roll_ran": chord_roll_test.get("ran", False),
+            "chord_roll_pass": chord_roll_test.get("passed", False),
+            "chord_roll_failed_spans": [
+                span["span"]
+                for span in chord_roll_test.get("spans", [])
                 if not span.get("passed", False)
             ],
         }
@@ -670,6 +678,7 @@ def load_run(run_path):
             "chord_event_positions",
             "chord_spans",
             "chord_release",
+            "chord_roll",
         ):
             df[f"{test_name}_pass"] = df[f"{test_name}_ran"] & df[
                 f"{test_name}_pass"
@@ -1021,6 +1030,7 @@ def build_chord_performance_by_model(df):
         ("chord_event_positions", "Event Positions"),
         ("chord_spans", "Chord Spans"),
         ("chord_release", "Chord Release"),
+        ("chord_roll", "Chord Roll"),
     )
     if not any(df[f"{check}_ran"].any() for check, _ in checks):
         return _empty_performance_figure(title, "No chord checks ran")

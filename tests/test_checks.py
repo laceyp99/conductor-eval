@@ -5,6 +5,7 @@ from conductor_eval.checks import (
     chord_event_positions_test,
     chord_progression_test,
     chord_release_test,
+    chord_roll_test,
     chord_spans_test,
     duration_test,
     harmonic_rhythm_test,
@@ -344,6 +345,7 @@ def test_rolled_chords_pass_span_checks_but_not_exact_onsets():
 
     assert chord_spans_test(midi, **WHOLE_BAR_SPANS)["passed"] is True
     assert chord_release_test(midi, **WHOLE_BAR_SPANS)["passed"] is True
+    assert chord_roll_test(midi, **WHOLE_BAR_SPANS)["passed"] is True
     assert (
         harmonic_rhythm_test(midi, expected_onsets=EXPECTED_ONSETS)["passed"] is False
     )
@@ -399,11 +401,25 @@ def test_chord_release_rejects_tones_ringing_into_next_span():
     assert result["spans"][0]["wrong_end_beats"] == [4.25, 4.5]
 
 
+def test_chord_roll_fails_block_chords():
+    midi = make_timed_midi(block_chord_notes(MAJOR_CHORDS))
+
+    result = chord_roll_test(midi, **WHOLE_BAR_SPANS)
+
+    assert result["passed"] is False
+    assert [span["entry_beats"] for span in result["spans"]] == [
+        [0.0],
+        [4.0],
+        [8.0],
+        [12.0],
+    ]
+
+
 def test_span_checks_fail_notes_after_last_span():
-    notes = [*block_chord_notes(MAJOR_CHORDS), (60, 16, 17)]
+    notes = [*rolled_chord_notes(MAJOR_CHORDS), (60, 16, 17)]
     midi = make_timed_midi(notes)
 
-    for check in (chord_spans_test, chord_release_test):
+    for check in (chord_spans_test, chord_release_test, chord_roll_test):
         result = check(midi, **WHOLE_BAR_SPANS)
         assert result["passed"] is False
         assert result["outside_notes"] == 1
@@ -419,7 +435,7 @@ def test_span_checks_fail_notes_after_last_span():
     ],
 )
 def test_span_checks_reject_invalid_spans(params):
-    for check in (chord_spans_test, chord_release_test):
+    for check in (chord_spans_test, chord_release_test, chord_roll_test):
         with pytest.raises(ValueError, match=r"beats_per_chord|chord_count"):
             check(make_midi(), **params)
 

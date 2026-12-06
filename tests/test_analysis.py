@@ -281,6 +281,11 @@ def test_load_run_flattens_new_check_results(tmp_path):
                 "passed": False,
                 "spans": [{"span": 1, "passed": False}, {"span": 2, "passed": True}],
             },
+            "chord_roll": {
+                "ran": True,
+                "passed": False,
+                "spans": [{"span": 1, "passed": False}, {"span": 2, "passed": False}],
+            },
         },
     )
 
@@ -303,6 +308,7 @@ def test_load_run_flattens_new_check_results(tmp_path):
     ]
     assert row["chord_spans_failed_spans"] == [2]
     assert row["chord_release_failed_spans"] == [1]
+    assert row["chord_roll_failed_spans"] == [1, 2]
 
 
 def test_load_run_uses_persisted_metadata_with_arbitrary_task_directory_names(tmp_path):
@@ -538,6 +544,8 @@ def test_chord_performance_has_empty_state_when_no_chord_checks_ran():
                 "chord_spans_pass": False,
                 "chord_release_ran": False,
                 "chord_release_pass": False,
+                "chord_roll_ran": False,
+                "chord_roll_pass": False,
             }
         ]
     )

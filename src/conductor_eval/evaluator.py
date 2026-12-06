@@ -32,6 +32,7 @@ from conductor_eval.checks import (
     chord_event_positions_test,
     chord_progression_test,
     chord_release_test,
+    chord_roll_test,
     chord_spans_test,
     duration_test,
     harmonic_rhythm_test,
@@ -150,6 +151,7 @@ class Evaluator:
         "chord_event_positions": chord_event_positions_test,
         "chord_spans": chord_spans_test,
         "chord_release": chord_release_test,
+        "chord_roll": chord_roll_test,
     }
 
     @classmethod
@@ -175,7 +177,7 @@ class Evaluator:
             return bool(test_result.get("expected_onsets"))
         if test_name == "chord_event_positions":
             return bool(test_result.get("expected_positions"))
-        if test_name == "chord_spans":
+        if test_name in {"chord_spans", "chord_roll"}:
             return test_result.get("total_notes", 0) > 0
         if test_name == "chord_release":
             return test_result.get("total", 0) > 0

@@ -422,3 +422,38 @@ def chord_release_test(midi, beats_per_chord, chord_count):
         "outside_notes": outside,
         "spans": span_results,
     }
+
+
+def chord_roll_test(midi, beats_per_chord, chord_count):
+    """Test that every chord span is staggered rather than struck as a block.
+
+    A span passes when the notes starting inside it begin at two or more
+    different times. The spacing between entries is not graded. Pair it with
+    ``chord_spans`` and ``chord_release`` so the staggered tones still stack
+    into one chord per span. A note starting after the last span fails the
+    check.
+    """
+    span_ticks, spans, outside, total = _notes_by_chord_span(
+        midi, beats_per_chord, chord_count
+    )
+
+    span_results = []
+    for index, notes in enumerate(spans):
+        entries = sorted({note.start_tick for note in notes})
+        span_results.append(
+            {
+                **_span_bounds(index, span_ticks, midi.ticks_per_beat),
+                "notes": len(notes),
+                "entry_beats": [
+                    ticks_to_beats(tick, midi.ticks_per_beat) for tick in entries
+                ],
+                "passed": len(entries) >= 2,
+            }
+        )
+
+    return {
+        "passed": outside == 0 and all(span["passed"] for span in span_results),
+        "total_notes": total,
+        "outside_notes": outside,
+        "spans": span_results,
+    }
