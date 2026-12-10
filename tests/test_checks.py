@@ -315,6 +315,42 @@ def test_chord_event_positions_rejects_short_note():
     assert result["unexpected_positions"] == [{"start_beat": 0.0, "end_beat": 3.0}]
 
 
+@pytest.mark.parametrize(
+    ("root", "scale", "progression", "chords"),
+    [
+        (
+            "C",
+            "major",
+            ["ii", "iii", "vii", "I"],
+            [[62, 65, 69], [64, 67, 71], [59, 62, 65], [60, 64, 67]],  # Dm Em Bdim C
+        ),
+        (
+            "A",
+            "minor",
+            ["i", "VI", "III", "VII"],
+            [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]],  # Am F C G
+        ),
+    ],
+)
+def test_chord_progression_resolves_every_scale_degree(
+    root, scale, progression, chords
+):
+    midi = make_timed_midi(block_chord_notes(chords))
+
+    result = chord_progression_test(
+        midi, root=root, scale=scale, progression=progression
+    )
+
+    assert result["passed"] is True
+
+
+def test_chord_progression_rejects_unknown_numeral():
+    midi = make_timed_midi(block_chord_notes([[60, 64, 67]]))
+
+    with pytest.raises(ValueError, match="Unsupported Roman numeral 'VIII'"):
+        chord_progression_test(midi, root="C", scale="major", progression=["VIII"])
+
+
 def test_chord_progression_strict_mode_rejects_extension():
     notes = block_chord_notes([[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]])
     notes.append((71, 0, 4))  # B extends C major to Cmaj7.

@@ -119,7 +119,7 @@ results = evaluator.evaluate(
 | `duration` | Validates note durations match expected value | Detects from keywords: `quarter`, `eighth`, `sixteenth`, `16th`, `8th`, `half`, `whole` |
 | `monophony` | Validates that completed notes never overlap | None; no parameters required |
 | `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | None; set `min_voices` in `test_params` (default: `2`) |
-| `chord_progression` | Validates diatonic chord pitch classes at fixed harmonic boundaries | None; set `progression` and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
+| `chord_progression` | Validates diatonic chord pitch classes at fixed harmonic boundaries | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
 | `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
 | `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
 | `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |

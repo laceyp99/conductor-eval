@@ -13,9 +13,12 @@ from conductor_eval.midi import (
 
 _ROMAN_DEGREES = {
     "I": 0,
+    "II": 1,
+    "III": 2,
     "IV": 3,
     "V": 4,
     "VI": 5,
+    "VII": 6,
 }
 
 
