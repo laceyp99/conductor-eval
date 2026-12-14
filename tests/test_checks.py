@@ -387,6 +387,48 @@ def test_rolled_chords_pass_span_checks_but_not_exact_onsets():
     )
 
 
+WRONG_BAR_3 = [[60, 64, 67], [55, 59, 62], [50, 53, 57], [53, 57, 60]]  # Dm for Am
+
+
+def check_progression(notes):
+    return chord_progression_test(
+        make_timed_midi(notes), root="C", scale="major", progression=PROGRESSION
+    )
+
+
+@pytest.mark.parametrize(
+    ("chords", "passed"), [(MAJOR_CHORDS, True), (WRONG_BAR_3, False)]
+)
+def test_chord_progression_reads_rolled_chords(chords, passed):
+    result = check_progression(rolled_chord_notes(chords))
+
+    assert result["passed"] is passed
+
+
+@pytest.mark.parametrize(
+    ("chords", "passed"), [(MAJOR_CHORDS, True), (WRONG_BAR_3, False)]
+)
+def test_chord_progression_ignores_melody_with_its_own_release(chords, passed):
+    notes = block_chord_notes(chords)
+    notes += [(74, 0, 1), (69, 4, 5), (71, 9, 10), (65, 13, 14)]  # off-chord tones
+
+    result = check_progression(notes)
+
+    assert result["passed"] is passed
+
+
+def test_chord_progression_leaves_chord_length_to_chord_release():
+    notes = [
+        (pitch, bar * 4, bar * 4 + 1)
+        for bar, chord in enumerate(MAJOR_CHORDS)
+        for pitch in chord
+    ]
+    midi = make_timed_midi(notes)
+
+    assert check_progression(notes)["passed"] is True
+    assert chord_release_test(midi, **WHOLE_BAR_SPANS)["passed"] is False
+
+
 def test_chord_spans_ignores_notes_held_from_earlier_span():
     # C major rings through both spans; only D starts in the second span.
     notes = [(60, 0, 8), (64, 0, 8), (67, 0, 8), (62, 4, 8)]

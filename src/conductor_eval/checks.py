@@ -181,6 +181,22 @@ def _resolve_diatonic_triads(root, scale, progression):
     return resolved
 
 
+def _span_chord_pitch_classes(intervals, start_tick, end_tick):
+    """Return the pitch classes of the span's largest same-release note group.
+
+    Only notes starting in ``[start_tick, end_tick)`` count. On a tie in note
+    count, the group that releases later wins.
+    """
+    groups = {}
+    for note in intervals:
+        if start_tick <= note.start_tick < end_tick:
+            groups.setdefault(note.end_tick, []).append(note.pitch)
+    if not groups:
+        return set()
+    release = max(groups, key=lambda tick: (len(groups[tick]), tick))
+    return {pitch % 12 for pitch in groups[release]}
+
+
 def chord_progression_test(
     midi,
     root,
@@ -189,10 +205,16 @@ def chord_progression_test(
     beats_per_chord=4,
     strict=True,
 ):
-    """Test diatonic chord pitch classes at fixed harmonic boundaries.
+    """Test the diatonic chord played in each fixed harmonic span.
 
     Roman-numeral case is treated as a scale-degree label. Chord quality is
     derived from the selected scale so all expected tones remain diatonic.
+
+    Each span's chord is the largest group of notes that start in the span and
+    end on the same tick, since a chord's tones release together. Block,
+    rolled, and bass-first chords all pass, and melody notes with their own
+    release do not count. How long the chord lasts is left to
+    ``chord_release``.
     """
     if not isinstance(strict, bool):
         raise ValueError("strict must be a boolean")
@@ -208,11 +230,9 @@ def chord_progression_test(
 
     for index, (numeral, expected_pcs) in enumerate(expected_chords):
         onset_tick = index * chord_ticks
-        actual_pcs = {
-            note.pitch % 12
-            for note in intervals
-            if note.start_tick <= onset_tick < note.end_tick
-        }
+        actual_pcs = _span_chord_pitch_classes(
+            intervals, onset_tick, onset_tick + chord_ticks
+        )
         missing = expected_pcs - actual_pcs
         extra = actual_pcs - expected_pcs
         passed = not missing and (not strict or not extra)
