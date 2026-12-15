@@ -1,3 +1,5 @@
+from collections import Counter
+
 from conductor_core.music import (
     DURATION_BEATS,
     SCALE_INTERVALS,
@@ -181,20 +183,46 @@ def _resolve_diatonic_triads(root, scale, progression):
     return resolved
 
 
-def _span_chord_pitch_classes(intervals, start_tick, end_tick):
-    """Return the pitch classes of the span's largest same-release note group.
+def _split_chord_from_melody(notes):
+    """Pick one span's chord out of the notes that start in it.
 
-    Only notes starting in ``[start_tick, end_tick)`` count. On a tie in note
-    count, the group that releases later wins.
+    Core writes chords and melody to the same track, so the chord is found by
+    how its notes start and end:
+
+    - The largest group of notes ending together sets the chord's release. On a
+      tie, the later release wins.
+    - A note cut short because its pitch is struck again may still belong,
+      since MIDI can't hold one pitch twice.
+    - If two or more of those notes start together first, the chord is a block
+      and later notes are melody. Otherwise it is rolled and all of them count.
+
+    Returns ``(chord, cut, struck)``: the chord's notes, the subset cut short by
+    a repeat, and every note struck on the chord's first tick. A melody note on
+    that tick can replace the chord's copy of the same pitch, so ``struck``
+    shows tones missing from ``chord``.
     """
-    groups = {}
-    for note in intervals:
-        if start_tick <= note.start_tick < end_tick:
-            groups.setdefault(note.end_tick, []).append(note.pitch)
-    if not groups:
-        return set()
-    release = max(groups, key=lambda tick: (len(groups[tick]), tick))
-    return {pitch % 12 for pitch in groups[release]}
+    if not notes:
+        return [], [], []
+    starts = {(note.pitch, note.start_tick) for note in notes}
+    releases = {}
+    for note in notes:
+        releases.setdefault(note.end_tick, []).append(note)
+    release = max(releases, key=lambda tick: (len(releases[tick]), tick))
+    cut = [
+        note
+        for note in notes
+        if note.end_tick < release and (note.pitch, note.end_tick) in starts
+    ]
+    chord = releases[release] + cut
+    first = min(note.start_tick for note in chord)
+    block = [note for note in chord if note.start_tick == first]
+    if len(block) >= 2:
+        chord = block
+    return (
+        chord,
+        [note for note in cut if note in chord],
+        [note for note in notes if note.start_tick == first],
+    )
 
 
 def chord_progression_test(
@@ -210,10 +238,10 @@ def chord_progression_test(
     Roman-numeral case is treated as a scale-degree label. Chord quality is
     derived from the selected scale so all expected tones remain diatonic.
 
-    Each span's chord is the largest group of notes that start in the span and
-    end on the same tick, since a chord's tones release together. Block,
-    rolled, and bass-first chords all pass, and melody notes with their own
-    release do not count. How long the chord lasts is left to
+    Block, rolled, and bass-first chords all pass, and a melody over the chord
+    is ignored; see ``_split_chord_from_melody``. A melody note held with the
+    chord from its first tick to its release can't be told apart from a chord
+    tone, so it counts as one. How long the chord lasts is left to
     ``chord_release``.
     """
     if not isinstance(strict, bool):
@@ -230,9 +258,18 @@ def chord_progression_test(
 
     for index, (numeral, expected_pcs) in enumerate(expected_chords):
         onset_tick = index * chord_ticks
-        actual_pcs = _span_chord_pitch_classes(
-            intervals, onset_tick, onset_tick + chord_ticks
+        chord, cut, struck = _split_chord_from_melody(
+            [
+                note
+                for note in intervals
+                if onset_tick <= note.start_tick < onset_tick + chord_ticks
+            ]
         )
+        # A cut or replaced note may be melody, so it can supply a named tone
+        # but never counts as an extra one.
+        held_pcs = {note.pitch % 12 for note in chord if note not in cut}
+        maybe_pcs = {note.pitch % 12 for note in [*cut, *struck]}
+        actual_pcs = held_pcs | (maybe_pcs & expected_pcs)
         missing = expected_pcs - actual_pcs
         extra = actual_pcs - expected_pcs
         passed = not missing and (not strict or not extra)
@@ -409,11 +446,13 @@ def chord_spans_test(midi, beats_per_chord, chord_count, min_voices=3):
 
 
 def chord_release_test(midi, beats_per_chord, chord_count):
-    """Test that every note ends exactly when the chord span it starts in ends.
+    """Test that every span's chord ends exactly when the span ends.
 
     Tones may enter late, as in a rolled chord, but all release at the chord
-    change. For block chords this matches an exact duration check. A note
-    starting after the last span has no chord to end with and counts as wrong.
+    change. A melody over a single chord is ignored, and so is a chord tone cut
+    short because the melody repeats its pitch. If the span has no chord of
+    three or more notes, or strikes more than one, every note must end with the
+    span. A note starting after the last span counts as wrong.
     """
     span_ticks, spans, outside, total = _notes_by_chord_span(
         midi, beats_per_chord, chord_count
@@ -423,7 +462,14 @@ def chord_release_test(midi, beats_per_chord, chord_count):
     incorrect = outside
     for index, notes in enumerate(spans):
         span_end = (index + 1) * span_ticks
-        wrong = [note.end_tick for note in notes if note.end_tick != span_end]
+        chord, cut, struck = _split_chord_from_melody(notes)
+        others = Counter(note.start_tick for note in notes if note not in chord)
+        restruck = max(others.values(), default=0) >= 3
+        if len({note.pitch for note in [*chord, *struck]}) >= 3 and not restruck:
+            graded = [note for note in chord if note not in cut]
+        else:
+            graded = notes
+        wrong = [note.end_tick for note in graded if note.end_tick != span_end]
         incorrect += len(wrong)
         span_results.append(
             {

@@ -417,6 +417,55 @@ def test_chord_progression_ignores_melody_with_its_own_release(chords, passed):
     assert result["passed"] is passed
 
 
+# First-bar melodies over a C major chord (60, 64, 67), as Core writes them.
+MELODIES = {
+    "ends_with_chord": [(60, 0, 4), (64, 0, 4), (67, 0, 4), (74, 3, 4)],
+    # The melody's 64 re-strikes the chord's, so the chord's ends at beat 1.
+    "repeats_chord_tone": [(60, 0, 4), (64, 0, 1), (67, 0, 4), (64, 1, 2)],
+    # The melody's 64 starts with the chord and replaces the chord's copy.
+    "replaces_chord_tone": [(60, 0, 4), (64, 0, 1), (67, 0, 4), (74, 1, 2)],
+}
+
+
+@pytest.mark.parametrize("first_bar", MELODIES.values(), ids=MELODIES.keys())
+def test_melody_over_a_chord_passes_chord_checks(first_bar):
+    notes = first_bar + block_chord_notes(MAJOR_CHORDS)[3:]
+
+    assert check_progression(notes)["passed"] is True
+    assert chord_release_test(make_timed_midi(notes), **WHOLE_BAR_SPANS)["passed"]
+
+
+@pytest.mark.parametrize(
+    "first_bar",
+    [
+        [(60, 0, 4), (64, 0, 4), (67, 0, 4), (71, 0, 4)],  # Cmaj7
+        [(60, 0, 4), (63, 0, 4), (67, 0, 4), (64, 1, 2)],  # Cm, E in the melody
+        [(60, 0, 4), (67, 0, 4), (64, 3, 4)],  # no third until the melody
+    ],
+)
+def test_chord_progression_rejects_wrong_chord_under_melody(first_bar):
+    result = check_progression(first_bar + block_chord_notes(MAJOR_CHORDS)[3:])
+
+    assert [bar["bar"] for bar in result["bars"] if not bar["passed"]] == [1]
+
+
+@pytest.mark.parametrize(
+    "first_bar",
+    [
+        [(60, 0, 2), (64, 0, 2), (67, 0, 2), (74, 2, 4)],  # short chord
+        [(pitch, beat, beat + 1) for beat in range(4) for pitch in (60, 64, 67)],
+        [(60, 0, 1), (64, 1, 2), (67, 2, 4)],  # arpeggio, no chord to hold
+    ],
+    ids=["short_under_melody", "restruck", "arpeggio"],
+)
+def test_chord_release_still_rejects_chords_not_held(first_bar):
+    notes = first_bar + block_chord_notes(MAJOR_CHORDS)[3:]
+
+    result = chord_release_test(make_timed_midi(notes), **WHOLE_BAR_SPANS)
+
+    assert [span["span"] for span in result["spans"] if not span["passed"]] == [1]
+
+
 def test_chord_progression_leaves_chord_length_to_chord_release():
     notes = [
         (pitch, bar * 4, bar * 4 + 1)
