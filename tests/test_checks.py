@@ -351,6 +351,43 @@ def test_chord_progression_rejects_unknown_numeral():
         chord_progression_test(midi, root="C", scale="major", progression=["VIII"])
 
 
+SEVENTHS = [[62, 65, 69, 72], [55, 59, 62, 65], [60, 64, 67, 71], [57, 60, 64, 67]]
+
+
+@pytest.mark.parametrize(
+    ("root", "scale", "progression", "chords"),
+    [
+        ("C", "major", ["ii7", "V7", "Imaj7", "vi7"], SEVENTHS),  # Dm7 G7 Cmaj7 Am7
+        ("A", "minor", ["iv7", "VII7", "IIImaj7", "i7"], SEVENTHS),
+    ],
+)
+def test_chord_progression_reads_seventh_chords(root, scale, progression, chords):
+    def run(chords):
+        midi = make_timed_midi(block_chord_notes(chords))
+        return chord_progression_test(midi, root, scale, progression)
+
+    assert run(chords)["passed"] is True
+    # A plain triad, then Dmaj7 in place of Dm7.
+    for wrong in ([62, 65, 69], [62, 66, 69, 73]):
+        bars = run([wrong, *chords[1:]])["bars"]
+        assert [bar["passed"] for bar in bars] == [False, True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("scale", "numeral", "hint"),
+    [
+        ("major", "I7", "use Imaj7"),
+        ("major", "iimaj7", "use ii7"),
+        ("minor", "ii7", "half-diminished"),
+    ],
+)
+def test_chord_progression_rejects_sevenths_outside_the_scale(scale, numeral, hint):
+    midi = make_timed_midi(block_chord_notes([[60, 64, 67, 70]]))
+
+    with pytest.raises(ValueError, match=hint):
+        chord_progression_test(midi, "C", scale, [numeral])
+
+
 def test_chord_progression_strict_mode_rejects_extension():
     notes = block_chord_notes([[60, 64, 67], [55, 59, 62], [57, 60, 64], [53, 57, 60]])
     notes.append((71, 0, 4))  # B extends C major to Cmaj7.

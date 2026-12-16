@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 
 from conductor_core.music import (
@@ -22,6 +23,8 @@ _ROMAN_DEGREES = {
     "VI": 5,
     "VII": 6,
 }
+# Semitones above the root (third, fifth, seventh) to the numeral's suffix.
+_SEVENTH_SUFFIXES = {(4, 7, 11): "maj7", (3, 7, 10): "7", (4, 7, 10): "7"}
 
 
 def scale_test(midi, root, scale):
@@ -152,8 +155,13 @@ def polyphony_test(midi, min_voices=2):
     }
 
 
-def _resolve_diatonic_triads(root, scale, progression):
-    """Resolve supported scale degrees to pitch-class triads."""
+def _resolve_diatonic_chords(root, scale, progression):
+    """Resolve Roman numerals to the pitch classes of the chords they name.
+
+    A plain numeral is a triad. A ``7`` or ``maj7`` suffix (``ii7``, ``Imaj7``)
+    adds the scale's seventh and has to match the chord the scale gives, so
+    ``I7`` is an error in major rather than being graded as ``Imaj7``.
+    """
     try:
         root_pc = note_name_to_pitch_class(root)
     except ValueError:
@@ -168,18 +176,30 @@ def _resolve_diatonic_triads(root, scale, progression):
     scale_pcs = [(root_pc + interval) % 12 for interval in SCALE_INTERVALS[scale_name]]
     resolved = []
     for numeral in progression:
-        if not isinstance(numeral, str) or numeral.upper() not in _ROMAN_DEGREES:
+        match = (
+            re.fullmatch(r"([IV]+)(maj7|7)?", numeral, re.IGNORECASE)
+            if isinstance(numeral, str)
+            else None
+        )
+        if match is None or match[1].upper() not in _ROMAN_DEGREES:
             supported = ", ".join(_ROMAN_DEGREES)
             raise ValueError(
-                f"Unsupported Roman numeral {numeral!r}; expected one of: {supported}"
+                f"Unsupported Roman numeral {numeral!r}; expected one of: {supported}, "
+                "optionally followed by 7 or maj7"
             )
-        degree = _ROMAN_DEGREES[numeral.upper()]
-        pitch_classes = {
-            scale_pcs[degree],
-            scale_pcs[(degree + 2) % 7],
-            scale_pcs[(degree + 4) % 7],
-        }
-        resolved.append((numeral, pitch_classes))
+        degree = _ROMAN_DEGREES[match[1].upper()]
+        tones = [scale_pcs[(degree + step) % 7] for step in (0, 2, 4, 6)]
+        if match[2] is None:
+            resolved.append((numeral, set(tones[:3])))
+            continue
+        suffix = _SEVENTH_SUFFIXES.get(tuple((t - tones[0]) % 12 for t in tones[1:]))
+        if match[2].lower() != suffix:
+            expected = f"use {match[1]}{suffix}" if suffix else "half-diminished"
+            raise ValueError(
+                f"{numeral!r} is not the {scale_name} scale's seventh chord on that "
+                f"degree ({expected})"
+            )
+        resolved.append((numeral, set(tones)))
     return resolved
 
 
@@ -237,6 +257,8 @@ def chord_progression_test(
 
     Roman-numeral case is treated as a scale-degree label. Chord quality is
     derived from the selected scale so all expected tones remain diatonic.
+    Plain numerals name triads; ``ii7``, ``V7``, or ``Imaj7`` name the scale's
+    seventh chord, and then a missing seventh fails.
 
     Block, rolled, and bass-first chords all pass, and a melody over the chord
     is ignored; see ``_split_chord_from_melody``. A melody note held with the
@@ -252,7 +274,7 @@ def chord_progression_test(
     if chord_ticks == 0:
         raise ValueError("beats_per_chord must be greater than zero")
 
-    expected_chords = _resolve_diatonic_triads(root, scale, progression)
+    expected_chords = _resolve_diatonic_chords(root, scale, progression)
     intervals = extract_note_intervals(midi)
     bar_results = []
 

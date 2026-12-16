@@ -119,7 +119,7 @@ results = evaluator.evaluate(
 | `duration` | Validates note durations match expected value | Detects from keywords: `quarter`, `eighth`, `sixteenth`, `16th`, `8th`, `half`, `whole` |
 | `monophony` | Validates that completed notes never overlap | None; no parameters required |
 | `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | None; set `min_voices` in `test_params` (default: `2`) |
-| `chord_progression` | Validates the diatonic chord in each fixed harmonic span. Block and rolled chords pass and a melody over the chord is ignored; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
+| `chord_progression` | Validates the diatonic chord in each fixed harmonic span. Block and rolled chords pass and a melody over the chord is ignored; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
 | `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
 | `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
 | `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
@@ -174,6 +174,12 @@ results = evaluator.evaluate(
 
 For re-struck or rhythmic chords, use `chord_spans` without `chord_release`.
 Neither check reads which chord was played; use `chord_progression` for that.
+
+A plain numeral in `progression` is a triad, so a played seventh fails it. A
+numeral with a suffix is the scale's seventh chord, so a plain triad fails it:
+`["ii7", "V7", "Imaj7", "vi7"]` in C major is Dm7, G7, Cmaj7, Am7. A suffix the
+scale doesn't give, such as `I7` in major, is an error. Half-diminished sevenths
+(`vii` in major, `ii` in minor) aren't supported.
 
 `chord_progression` and `chord_release` allow a melody over the chord. Core
 writes chords and melody to one MIDI track, so the checks find the chord by its
