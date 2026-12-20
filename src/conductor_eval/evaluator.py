@@ -54,6 +54,18 @@ from conductor_eval.paths import get_evaluations_dir
 DIRECT_EVALUATION_CONFIRMATION = "RUN CLOUD EVALUATION"
 
 
+class VariationBatchError(RuntimeError):
+    """Core returned a failed variation batch, such as one with the wrong count.
+
+    The request still ran, so this keeps its messages and cost for the record.
+    """
+
+    def __init__(self, detail: str, messages: list[dict], cost: float | None):
+        super().__init__(f"Variation batch failed: {detail}")
+        self.messages = messages
+        self.cost = cost
+
+
 class EvalEngineAdapter:
     """Translate evaluation tasks into Conductor Core generation requests.
 
@@ -118,8 +130,8 @@ class EvalEngineAdapter:
         """Generate one Core variation batch.
 
         Returns each loop's MIDI and JSON in provider order, the batch messages,
-        and the batch cost. Raises when Core reports a failed batch, such as a
-        wrong variation count, because Core keeps no loops from it.
+        and the batch cost. Raises VariationBatchError when Core reports a failed
+        batch, such as a wrong variation count, because Core keeps no loops from it.
         """
         batch = self.engine.generate_variations(
             VariationGenerationRequest(
@@ -137,7 +149,9 @@ class EvalEngineAdapter:
         )
         if batch.status != "complete":
             detail = batch.diagnostic.message if batch.diagnostic else batch.status
-            raise RuntimeError(f"Variation batch failed: {detail}")
+            raise VariationBatchError(
+                detail, batch.metadata.messages, batch.metadata.cost
+            )
         loops = [
             (MidiFile(item.generation.midi_path), item.loop) for item in batch.items
         ]
@@ -331,6 +345,7 @@ class Evaluator:
         Raises:
             ValueError: If run_name is not provided, prompt_override is blank, or
                 batch_size is outside 2 to 8.
+            TypeError: If batch_size is not an integer.
         """
         if tests is None:
             tests = ["scale", "duration"]
@@ -1326,7 +1341,8 @@ class Evaluator:
         Each loop is saved under ``results/<task_id>-b<n>`` with its JSON in
         ``loop.json``. Core keeps a batch whole or not at all, so a failed batch
         records ``batch_size`` failed results and the denominator stays fixed.
-        Every loop records the batch latency and an equal share of its cost.
+        Every loop records the whole batch's ``api_latency`` and an equal share of
+        its ``attempt_latency`` and cost, so run totals count each batch once.
         """
         size = task["batch_size"]
         items = [
@@ -1355,16 +1371,22 @@ class Evaluator:
         except Exception as e:
             self._log_task_failure(logger, task, e)
             elapsed = time.perf_counter() - start_time
+            # A failed batch from Core still ran, and may have been billed.
+            failed = isinstance(e, VariationBatchError)
+            messages = e.messages if failed else []
+            share = e.cost / size if failed and e.cost is not None else None
             for item, result in zip(items, results, strict=True):
-                self._mark_generation_failed(result, e, elapsed)
-                self._save_results(result, None, [], run_path, item)
+                self._mark_generation_failed(result, e, elapsed / size)
+                result["metrics"]["cost"] = share
+                result["metrics"]["cost_available"] = share is not None
+                self._save_results(result, None, messages, run_path, item)
             return results
 
         elapsed = time.perf_counter() - start_time
         share = cost / size if cost is not None else None
         for item, result, (midi_file, loop) in zip(items, results, loops, strict=True):
             result["metrics"]["api_latency"] = elapsed
-            result["metrics"]["attempt_latency"] = elapsed
+            result["metrics"]["attempt_latency"] = elapsed / size
             result["metrics"]["cost"] = share
             result["metrics"]["cost_available"] = share is not None
             result["tests"] = self.run_tests(

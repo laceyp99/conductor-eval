@@ -10,6 +10,11 @@ import pytest
 from conductor_core import GenerationRequest, VariationGenerationRequest
 from conductor_core.errors import ProviderRateLimitError
 from conductor_core.music import get_model_info
+from conductor_core.variations import (
+    VariationBatchMetadata,
+    VariationBatchResult,
+    VariationDiagnostic,
+)
 from mido import Message, MidiFile
 
 import conductor_eval.evaluator as evaluator_module
@@ -1207,18 +1212,28 @@ def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
     assert cost == 0.2
 
 
-def test_eval_engine_adapter_raises_on_a_failed_variation_batch(tmp_path):
-    batch = SimpleNamespace(
-        status="failed",
-        items=(),
-        metadata=SimpleNamespace(messages=[], cost=None),
-        diagnostic=SimpleNamespace(
-            message="Provider returned 2 variations; expected 3."
+def test_eval_engine_adapter_keeps_cost_and_messages_of_a_failed_batch(tmp_path):
+    messages = [{"role": "assistant", "content": "two loops"}]
+    batch = VariationBatchResult(
+        metadata=VariationBatchMetadata(
+            batch_id="batch",
+            model="local-test",
+            provider="Ollama",
+            requested_count=3,
+            received_count=2,
+            messages=messages,
+            cost=0.06,
+        ),
+        diagnostic=VariationDiagnostic(
+            code="wrong_count",
+            message="Provider returned 2 variations; expected 3.",
         ),
     )
     adapter = EvalEngineAdapter(tmp_path, engine=RecordingEngine(batch))
 
-    with pytest.raises(RuntimeError, match="returned 2 variations; expected 3"):
+    with pytest.raises(
+        evaluator_module.VariationBatchError, match="returned 2 variations"
+    ) as raised:
         adapter.generate_variations(
             description="warm chords",
             key="D",
@@ -1230,6 +1245,8 @@ def test_eval_engine_adapter_raises_on_a_failed_variation_batch(tmp_path):
             use_thinking=False,
             effort=None,
         )
+    assert raised.value.messages == messages
+    assert raised.value.cost == 0.06
 
 
 def _run_batch_evaluation(monkeypatch, tmp_path, adapter_class, batch_size=3):
@@ -1282,6 +1299,10 @@ def test_batch_size_scores_each_loop_of_the_batch(monkeypatch, tmp_path):
     ]
     assert len({result["task_id"] for result in results}) == 3
     assert all(result["metrics"]["cost"] == pytest.approx(0.1) for result in results)
+    # Each loop carries the batch latency, and the run total counts the batch once.
+    assert sum(r["metrics"]["attempt_latency"] for r in results) == pytest.approx(
+        results[0]["metrics"]["api_latency"]
+    )
     loops = [
         json.loads(
             (run_path / "results" / result["task_id"] / "loop.json").read_text(
@@ -1301,16 +1322,30 @@ def test_failed_batch_records_a_failure_for_every_requested_loop(monkeypatch, tm
             pass
 
         def generate_variations(self, **kwargs):
-            raise RuntimeError("Variation batch failed: wrong count")
+            raise evaluator_module.VariationBatchError(
+                "wrong count", [{"role": "assistant", "content": "two loops"}], 0.06
+            )
 
-    _, results = _run_batch_evaluation(monkeypatch, tmp_path, FailingBatchAdapter)
+    run_path, results = _run_batch_evaluation(
+        monkeypatch, tmp_path, FailingBatchAdapter
+    )
 
     assert [result["batch"]["index"] for result in results] == [0, 1, 2]
     assert all(
         result["tests"]["overall_status"] == "generation_error"
         and result["error"] == "Variation batch failed: wrong count"
+        and result["metrics"]["cost"] == pytest.approx(0.02)
         for result in results
     )
+    saved = [
+        json.loads(
+            (run_path / "results" / r["task_id"] / "messages.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for r in results
+    ]
+    assert saved == [[{"role": "assistant", "content": "two loops"}]] * 3
 
 
 @pytest.mark.parametrize("batch_size", [1, 9])

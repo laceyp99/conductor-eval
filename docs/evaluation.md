@@ -209,8 +209,10 @@ results = evaluator.evaluate(
   the model's chord and note choices rather than the MIDI.
 - Core keeps a batch whole or not at all. A failed batch, including one with
   the wrong number of loops, records `batch_size` results with
-  `generation_error`, so every batch counts the same number of loops.
-- Each loop records the whole batch's latency and an equal share of its cost.
+  `generation_error`, so every batch counts the same number of loops. A
+  wrong-count batch still keeps the batch messages and cost.
+- Each loop records the whole batch's `api_latency` and an equal share of its
+  `attempt_latency` and cost, so run totals count each batch once.
 - `config.json` records `batch_size` (`null` for single loops).
 
 ## Output Structure
