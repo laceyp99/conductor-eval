@@ -7,9 +7,14 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from conductor_core import GenerationRequest
+from conductor_core import GenerationRequest, VariationGenerationRequest
 from conductor_core.errors import ProviderRateLimitError
 from conductor_core.music import get_model_info
+from conductor_core.variations import (
+    VariationBatchMetadata,
+    VariationBatchResult,
+    VariationDiagnostic,
+)
 from mido import Message, MidiFile
 
 import conductor_eval.evaluator as evaluator_module
@@ -281,6 +286,10 @@ class RecordingEngine:
         self.requests = []
 
     def generate(self, request):
+        self.requests.append(request)
+        return self.result
+
+    def generate_variations(self, request):
         self.requests.append(request)
         return self.result
 
@@ -1147,3 +1156,210 @@ def test_run_log_excludes_task_success_telemetry(monkeypatch, tmp_path):
     log_contents = (run_path / "run.log").read_text(encoding="utf-8")
     assert result["metrics"]["api_latency"] == 1.25
     assert log_contents == ""
+
+
+def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
+    items = []
+    for index in range(2):
+        midi_path = tmp_path / f"variation-{index}.mid"
+        MidiFile().save(midi_path)
+        items.append(
+            SimpleNamespace(
+                generation=SimpleNamespace(midi_path=str(midi_path)),
+                loop=f"loop {index}",
+            )
+        )
+    batch = SimpleNamespace(
+        status="complete",
+        items=tuple(items),
+        metadata=SimpleNamespace(
+            messages=[{"role": "assistant", "content": "batch"}], cost=0.2
+        ),
+        diagnostic=None,
+    )
+    engine = RecordingEngine(batch)
+    adapter = EvalEngineAdapter(tmp_path / "core-artifacts", engine=engine)
+
+    loops, messages, cost = adapter.generate_variations(
+        description="warm chords",
+        key="D",
+        scale="minor",
+        model="local-test",
+        provider="Ollama",
+        count=2,
+        temperature=0.0,
+        use_thinking=False,
+        effort=None,
+    )
+
+    assert engine.requests == [
+        VariationGenerationRequest(
+            key="D",
+            scale="minor",
+            description="warm chords",
+            model="local-test",
+            provider="Ollama",
+            count=2,
+            temperature=0.0,
+            use_thinking=False,
+            effort="low",
+            render_audio=False,
+        )
+    ]
+    assert all(isinstance(midi, MidiFile) for midi, _ in loops)
+    assert [loop for _, loop in loops] == ["loop 0", "loop 1"]
+    assert messages == batch.metadata.messages
+    assert cost == 0.2
+
+
+def test_eval_engine_adapter_keeps_cost_and_messages_of_a_failed_batch(tmp_path):
+    messages = [{"role": "assistant", "content": "two loops"}]
+    batch = VariationBatchResult(
+        metadata=VariationBatchMetadata(
+            batch_id="batch",
+            model="local-test",
+            provider="Ollama",
+            requested_count=3,
+            received_count=2,
+            messages=messages,
+            cost=0.06,
+        ),
+        diagnostic=VariationDiagnostic(
+            code="wrong_count",
+            message="Provider returned 2 variations; expected 3.",
+        ),
+    )
+    adapter = EvalEngineAdapter(tmp_path, engine=RecordingEngine(batch))
+
+    with pytest.raises(
+        evaluator_module.VariationBatchError, match="returned 2 variations"
+    ) as raised:
+        adapter.generate_variations(
+            description="warm chords",
+            key="D",
+            scale="minor",
+            model="local-test",
+            provider="Ollama",
+            count=3,
+            temperature=0.0,
+            use_thinking=False,
+            effort=None,
+        )
+    assert raised.value.messages == messages
+    assert raised.value.cost == 0.06
+
+
+def _run_batch_evaluation(monkeypatch, tmp_path, adapter_class, batch_size=3):
+    monkeypatch.setattr(evaluator_module, "EvalEngineAdapter", adapter_class)
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    evaluator.SCALES = ["major"]
+    monkeypatch.setattr(
+        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
+    )
+    summary = evaluator.evaluate(
+        prompts="warm loop",
+        roots=["C"],
+        models="local",
+        run_name="batch",
+        batch_size=batch_size,
+    )
+    run_path = tmp_path / "evaluations" / summary["run_id"]
+    results = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (run_path / "results").glob("*/test_results.json")
+    ]
+    return run_path, sorted(results, key=lambda result: result["batch"]["index"])
+
+
+def test_batch_size_scores_each_loop_of_the_batch(monkeypatch, tmp_path):
+    counts = []
+
+    class BatchAdapter:
+        def __init__(self, output_dir, prompt_override=None):
+            pass
+
+        def generate_variations(self, **kwargs):
+            counts.append(kwargs["count"])
+            loops = [
+                (
+                    MidiFile(),
+                    SimpleNamespace(
+                        model_dump_json=lambda indent=None, n=n: json.dumps({"n": n})
+                    ),
+                )
+                for n in range(kwargs["count"])
+            ]
+            return loops, [{"role": "assistant", "content": "batch"}], 0.3
+
+    run_path, results = _run_batch_evaluation(monkeypatch, tmp_path, BatchAdapter)
+
+    assert counts == [3]
+    assert [result["batch"] for result in results] == [
+        {"index": index, "size": 3} for index in range(3)
+    ]
+    assert len({result["task_id"] for result in results}) == 3
+    assert all(result["metrics"]["cost"] == pytest.approx(0.1) for result in results)
+    # Each loop carries the batch latency, and the run total counts the batch once.
+    assert sum(r["metrics"]["attempt_latency"] for r in results) == pytest.approx(
+        results[0]["metrics"]["api_latency"]
+    )
+    loops = [
+        json.loads(
+            (run_path / "results" / result["task_id"] / "loop.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for result in results
+    ]
+    assert loops == [{"n": 0}, {"n": 1}, {"n": 2}]
+    config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
+    assert config["batch_size"] == 3
+
+
+def test_failed_batch_records_a_failure_for_every_requested_loop(monkeypatch, tmp_path):
+    class FailingBatchAdapter:
+        def __init__(self, output_dir, prompt_override=None):
+            pass
+
+        def generate_variations(self, **kwargs):
+            raise evaluator_module.VariationBatchError(
+                "wrong count", [{"role": "assistant", "content": "two loops"}], 0.06
+            )
+
+    run_path, results = _run_batch_evaluation(
+        monkeypatch, tmp_path, FailingBatchAdapter
+    )
+
+    assert [result["batch"]["index"] for result in results] == [0, 1, 2]
+    assert all(
+        result["tests"]["overall_status"] == "generation_error"
+        and result["error"] == "Variation batch failed: wrong count"
+        and result["metrics"]["cost"] == pytest.approx(0.02)
+        for result in results
+    )
+    saved = [
+        json.loads(
+            (run_path / "results" / r["task_id"] / "messages.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for r in results
+    ]
+    assert saved == [[{"role": "assistant", "content": "two loops"}]] * 3
+
+
+@pytest.mark.parametrize("batch_size", [1, 9])
+def test_batch_size_outside_core_limits_is_rejected_before_the_run(
+    tmp_path, batch_size
+):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+
+    with pytest.raises(ValueError, match="between 2 and 8"):
+        evaluator.evaluate(
+            prompts="warm loop",
+            roots=["C"],
+            models="local",
+            run_name="batch",
+            batch_size=batch_size,
+        )
+    assert not (tmp_path / "evaluations").exists()

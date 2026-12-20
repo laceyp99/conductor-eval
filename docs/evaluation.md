@@ -186,6 +186,35 @@ directory, and `config.json` records `prompt_override_used` and
 so you can compare runs quickly and match each one to the prompt that
 produced it.
 
+### Scoring Variation Batches
+
+Pass `batch_size` (2 to 8) to have each task ask Core for one batch of that
+many alternative loops instead of a single loop. Core uses its variation
+system prompt, or `prompt_override` when set. Every loop in the batch runs the
+same checks and is saved as its own result.
+
+```python
+results = evaluator.evaluate(
+    prompts="a i-VI-III-VII progression of held piano chords",
+    roots=["A"],
+    models=["qwen3.5:4b"],
+    run_name="variation_batch",
+    batch_size=4,
+)
+```
+
+- Each loop's result directory adds `-b1` through `-b<batch_size>` to the task
+  ID, and `test_results.json` records `batch` as `{"index": i, "size": n}`.
+- `loop.json` holds the loop's JSON as Core validated it, for checks that read
+  the model's chord and note choices rather than the MIDI.
+- Core keeps a batch whole or not at all. A failed batch, including one with
+  the wrong number of loops, records `batch_size` results with
+  `generation_error`, so every batch counts the same number of loops. A
+  wrong-count batch still keeps the batch messages and cost.
+- Each loop records the whole batch's `api_latency` and an equal share of its
+  `attempt_latency` and cost, so run totals count each batch once.
+- `config.json` records `batch_size` (`null` for single loops).
+
 ## Output Structure
 
 Each evaluation run creates a timestamped, unique directory beneath Eval's data
@@ -205,6 +234,7 @@ directory (shown here with the default suite root):
         └── task-an_arpeggiator_using-<fingerprint>-1/
             ├── loop.mid           # Generated MIDI file
             ├── messages.json      # Chat history (for fine-tuning)
+            ├── loop.json          # Only with batch_size: the loop's JSON
             └── test_results.json  # Individual test results and task metadata
 ```
 
@@ -266,6 +296,7 @@ Stores the full configuration used for the run:
     "tests": ["scale", "duration"],
     "test_reasoning": false,
     "temperature": 0.0,
+    "batch_size": null,
     "prompt_override_used": false,
     "prompt_override_sha256": null
 }
