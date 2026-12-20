@@ -235,6 +235,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     override = "You write tiny loops."
     system_prompts = []
+    providers = []
     # Core rejects cloud model IDs missing from its catalog before routing.
     model = (
         "local"
@@ -244,6 +245,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
 
     def fake_generate_midi(**kwargs):
         system_prompts.append(kwargs["system_prompt"])
+        providers.append(kwargs["provider"])
         raise RuntimeError("stop before any provider call")
 
     monkeypatch.setattr(
@@ -262,6 +264,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
     )
 
     assert system_prompts == [override, override]  # C major and C minor
+    assert providers == [provider, provider]
     run_path = next((tmp_path / "evaluations").iterdir())
     config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
     assert config["prompt_override_used"] is True
