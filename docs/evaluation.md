@@ -74,9 +74,10 @@ The `models` parameter accepts several formats:
 | `"ollama"` | All local Ollama models |
 | `["gpt-5", "claude-sonnet-4-6"]` | Specific models by name |
 
-Eval uses provider metadata to organize batches and reports, but generation
-requests identify only the selected model. Conductor Core resolves the actual
-provider route and records that provider with its generation artifacts.
+Eval resolves each model name to its provider from Core's model catalog, or to
+Ollama for local models, and passes both to Conductor Core with every generation
+request. Core routes the request to that provider and records it with its
+generation artifacts.
 
 ### Testing Reasoning Variations
 

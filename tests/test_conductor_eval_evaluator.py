@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from conductor_core import GenerationRequest
 from conductor_core.errors import ProviderRateLimitError
+from conductor_core.music import get_model_info
 from mido import Message, MidiFile
 
 import conductor_eval.evaluator as evaluator_module
@@ -234,6 +235,12 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     override = "You write tiny loops."
     system_prompts = []
+    # Core rejects cloud model IDs missing from its catalog before routing.
+    model = (
+        "local"
+        if provider == "Ollama"
+        else next(iter(get_model_info()["models"][provider]))
+    )
 
     def fake_generate_midi(**kwargs):
         system_prompts.append(kwargs["system_prompt"])
@@ -243,7 +250,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
         "conductor_core.engine.routing.generate_midi", fake_generate_midi
     )
     monkeypatch.setattr(
-        evaluator, "_resolve_models", lambda models, logger: [(provider, "local")]
+        evaluator, "_resolve_models", lambda models, logger: [(provider, model)]
     )
 
     evaluator.evaluate(
@@ -290,7 +297,8 @@ def test_eval_engine_adapter_delegates_generation_to_core(tmp_path):
         description="warm quarter-note arpeggio",
         key="C",
         scale="major",
-        model="gpt-test",
+        model="local-test",
+        provider="Ollama",
         temperature=0.2,
         use_thinking=True,
         effort="medium",
@@ -305,7 +313,8 @@ def test_eval_engine_adapter_delegates_generation_to_core(tmp_path):
             key="C",
             scale="major",
             description="warm quarter-note arpeggio",
-            model="gpt-test",
+            model="local-test",
+            provider="Ollama",
             temperature=0.2,
             use_thinking=True,
             effort="medium",

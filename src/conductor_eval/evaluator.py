@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import ClassVar
 from uuid import uuid4
 
-from conductor_core import EngineConfig, GenerationRequest, LoopGenerationEngine
+from conductor_core import (
+    EngineConfig,
+    GenerationRequest,
+    LoopGenerationEngine,
+    ProviderId,
+)
 from conductor_core.errors import ProviderRateLimitError
 from conductor_core.music import DURATION_KEYWORDS, get_model_info
 from conductor_core.providers import ollama as ollama_api
@@ -74,6 +79,7 @@ class EvalEngineAdapter:
         key: str,
         scale: str,
         model: str,
+        provider: ProviderId,
         temperature: float,
         use_thinking: bool,
         effort: str | None,
@@ -84,6 +90,7 @@ class EvalEngineAdapter:
                 scale=scale,
                 description=description,
                 model=model,
+                provider=provider,
                 temperature=temperature,
                 use_thinking=use_thinking,
                 effort=effort or "low",
@@ -1170,6 +1177,7 @@ class Evaluator:
                 key=root,
                 scale=scale,
                 model=model,
+                provider=provider,
                 temperature=self.temperature,
                 use_thinking=use_thinking,
                 effort=effort,
