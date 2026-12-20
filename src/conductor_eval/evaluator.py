@@ -24,8 +24,11 @@ from conductor_core import (
     GenerationRequest,
     LoopGenerationEngine,
     ProviderId,
+    VariationGenerationRequest,
+    validate_variation_count,
 )
 from conductor_core.errors import ProviderRateLimitError
+from conductor_core.models import Loop
 from conductor_core.music import DURATION_KEYWORDS, get_model_info
 from conductor_core.providers import ollama as ollama_api
 from mido import MidiFile
@@ -98,6 +101,47 @@ class EvalEngineAdapter:
             )
         )
         return MidiFile(core_result.midi_path), core_result.messages, core_result.cost
+
+    def generate_variations(
+        self,
+        *,
+        description: str,
+        key: str,
+        scale: str,
+        model: str,
+        provider: ProviderId,
+        count: int,
+        temperature: float,
+        use_thinking: bool,
+        effort: str | None,
+    ) -> tuple[list[tuple[MidiFile, Loop]], list[dict], float | None]:
+        """Generate one Core variation batch.
+
+        Returns each loop's MIDI and JSON in provider order, the batch messages,
+        and the batch cost. Raises when Core reports a failed batch, such as a
+        wrong variation count, because Core keeps no loops from it.
+        """
+        batch = self.engine.generate_variations(
+            VariationGenerationRequest(
+                key=key,
+                scale=scale,
+                description=description,
+                model=model,
+                provider=provider,
+                count=count,
+                temperature=temperature,
+                use_thinking=use_thinking,
+                effort=effort or "low",
+                render_audio=False,
+            )
+        )
+        if batch.status != "complete":
+            detail = batch.diagnostic.message if batch.diagnostic else batch.status
+            raise RuntimeError(f"Variation batch failed: {detail}")
+        loops = [
+            (MidiFile(item.generation.midi_path), item.loop) for item in batch.items
+        ]
+        return loops, batch.metadata.messages, batch.metadata.cost
 
 
 def confirm_direct_evaluation(input_func=None) -> bool:
@@ -259,6 +303,7 @@ class Evaluator:
         test_params: dict[str, dict] | None = None,
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
         prompt_override: str | None = None,
+        batch_size: int | None = None,
     ) -> dict:
         """
         Run evaluation across all specified combinations.
@@ -275,13 +320,17 @@ class Evaluator:
                          prompt detection; omitted duration parameters still use keyword detection.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
             prompt_override: Optional system prompt passed to Core for every task in
-                the run. When None, Core uses its default loop prompt.
+                the run. When None, Core uses its default loop prompt, or its
+                default variation prompt when batch_size is set.
+            batch_size: When set (2 to 8), each task asks Core for one variation
+                batch of this many loops and scores every loop as its own result.
 
         Returns:
             dict: Summary of evaluation results.
 
         Raises:
-            ValueError: If run_name is not provided, or prompt_override is blank.
+            ValueError: If run_name is not provided, prompt_override is blank, or
+                batch_size is outside 2 to 8.
         """
         if tests is None:
             tests = ["scale", "duration"]
@@ -299,6 +348,8 @@ class Evaluator:
             not isinstance(prompt_override, str) or not prompt_override.strip()
         ):
             raise ValueError("prompt_override must be None or a non-empty string")
+        if batch_size is not None:
+            validate_variation_count(batch_size)
 
         tests = self._with_required_scale_test(tests)
         test_params = self._validate_test_params(tests, test_params)
@@ -328,6 +379,7 @@ class Evaluator:
                 "test_reasoning": test_reasoning,
                 "temperature": self.temperature,
                 "max_cloud_concurrency": max_cloud_concurrency,
+                "batch_size": batch_size,
                 "prompt_override_used": prompt_override is not None,
                 "prompt_override_sha256": (
                     hashlib.sha256(prompt_override.encode("utf-8")).hexdigest()[:12]
@@ -352,6 +404,9 @@ class Evaluator:
                 test_reasoning=test_reasoning,
                 test_params=test_params,
             )
+            if batch_size is not None:
+                for task in tasks:
+                    task["batch_size"] = batch_size
             logger.info(
                 "Starting evaluation '%s' with %d total tasks", run_name, len(tasks)
             )
@@ -924,7 +979,7 @@ class Evaluator:
         }
 
         results = []
-        total_tasks = len(tasks)
+        total_tasks = sum(task.get("batch_size") or 1 for task in tasks)
 
         # Create live table for progress
         table = Table(title="Evaluation Progress")
@@ -936,11 +991,11 @@ class Evaluator:
         table.add_column("Avg Latency")
         table.add_column("Avg Cost")
 
-        async def run_single_task(task: dict) -> dict:
+        async def run_single_task(task: dict) -> list[dict]:
             provider = task["provider"]
             async with semaphores[provider]:
                 return await asyncio.to_thread(
-                    self._run_single,
+                    self._run_task,
                     task=task,
                     run_path=run_path,
                     tests_to_run=tests_to_run,
@@ -954,8 +1009,7 @@ class Evaluator:
 
             # Run with gathering and update progress
             for coro in asyncio.as_completed(async_tasks):
-                result = await coro
-                results.append(result)
+                results.extend(await coro)
 
                 # Update table
                 new_table = Table(
@@ -1045,7 +1099,7 @@ class Evaluator:
         tasks = sorted(tasks, key=lambda t: t["model"])
 
         results = []
-        total_tasks = len(tasks)
+        total_tasks = sum(task.get("batch_size") or 1 for task in tasks)
 
         table = Table(title="Ollama Evaluation Progress")
         table.add_column("Model")
@@ -1055,10 +1109,11 @@ class Evaluator:
 
         with Live(table, console=self.console, refresh_per_second=2) as live:
             for task in tasks:
-                result = self._run_single(
-                    task, run_path, tests_to_run, logger, prompt_override
+                results.extend(
+                    self._run_task(
+                        task, run_path, tests_to_run, logger, prompt_override
+                    )
                 )
-                results.append(result)
 
                 # Update table
                 new_table = Table(
@@ -1112,6 +1167,87 @@ class Evaluator:
 
         return results
 
+    def _run_task(
+        self,
+        task: dict,
+        run_path: Path,
+        tests_to_run: list[str],
+        logger: logging.Logger | None = None,
+        prompt_override: str | None = None,
+    ) -> list[dict]:
+        """Run one task: a single loop, or a variation batch when batch_size is set."""
+        arguments = {
+            "task": task,
+            "run_path": run_path,
+            "tests_to_run": tests_to_run,
+            "logger": logger,
+            "prompt_override": prompt_override,
+        }
+        if task.get("batch_size"):
+            return self._run_batch(**arguments)
+        return [self._run_single(**arguments)]
+
+    def _new_result(self, task: dict) -> dict:
+        """Build the result record for one loop, before generation."""
+        result = {
+            "task_id": task.get("task_id"),
+            "model": task["model"],
+            "provider": task["provider"],
+            "prompt": task["full_prompt"],
+            "original_prompt": task["original_prompt"],
+            "root": task["root"],
+            "scale": task["scale"],
+            "config": {
+                "use_thinking": task["use_thinking"],
+                "effort": task["effort"],
+                "temperature": self.temperature,
+                "variation_name": task["variation_name"],
+            },
+            "metrics": {
+                "api_latency": None,
+                "attempt_latency": None,
+                "cost": None,
+                "cost_available": False,
+            },
+            "tests": {},
+            "error": None,
+        }
+        if "batch_index" in task:
+            result["batch"] = {
+                "index": task["batch_index"],
+                "size": task["batch_size"],
+            }
+        return result
+
+    def _log_task_failure(
+        self, logger: logging.Logger, task: dict, error: Exception
+    ) -> None:
+        logger.error(
+            "Task failed: task_id=%s provider=%s model=%s root=%s scale=%s variation=%s "
+            "error_type=%s\nTraceback:\n%s",
+            task.get("task_id"),
+            task["provider"],
+            task["model"],
+            task["root"],
+            task["scale"],
+            task["variation_name"],
+            type(error).__name__,
+            self._format_traceback(error),
+        )
+
+    @staticmethod
+    def _mark_generation_failed(
+        result: dict, error: Exception, attempt_latency: float
+    ) -> None:
+        result["metrics"]["attempt_latency"] = attempt_latency
+        result["error"] = str(error)
+        result["tests"]["overall_pass"] = False
+        result["tests"]["overall_status"] = (
+            "rate_limited"
+            if isinstance(error, ProviderRateLimitError)
+            else "generation_error"
+        )
+
     def _run_single(
         self,
         task: dict,
@@ -1131,39 +1267,7 @@ class Evaluator:
         Returns:
             dict: Result dictionary
         """
-        provider = task["provider"]
-        model = task["model"]
-        full_prompt = task["full_prompt"]
-        original_prompt = task["original_prompt"]
-        root = task["root"]
-        scale = task["scale"]
-        use_thinking = task["use_thinking"]
-        effort = task["effort"]
-
-        # Build result structure
-        result = {
-            "task_id": task.get("task_id"),
-            "model": model,
-            "provider": provider,
-            "prompt": full_prompt,
-            "original_prompt": original_prompt,
-            "root": root,
-            "scale": scale,
-            "config": {
-                "use_thinking": use_thinking,
-                "effort": effort,
-                "temperature": self.temperature,
-                "variation_name": task["variation_name"],
-            },
-            "metrics": {
-                "api_latency": None,
-                "attempt_latency": None,
-                "cost": None,
-                "cost_available": False,
-            },
-            "tests": {},
-            "error": None,
-        }
+        result = self._new_result(task)
         logger = logger or logging.Logger(__name__)
 
         # Generate MIDI
@@ -1173,14 +1277,14 @@ class Evaluator:
                 run_path / "core_artifacts", prompt_override=prompt_override
             )
             midi_file, messages, cost = adapter.generate(
-                description=original_prompt,
-                key=root,
-                scale=scale,
-                model=model,
-                provider=provider,
+                description=task["original_prompt"],
+                key=task["root"],
+                scale=task["scale"],
+                model=task["model"],
+                provider=task["provider"],
                 temperature=self.temperature,
-                use_thinking=use_thinking,
-                effort=effort,
+                use_thinking=task["use_thinking"],
+                effort=task["effort"],
             )
             time_elapsed = time.perf_counter() - start_time
 
@@ -1189,44 +1293,92 @@ class Evaluator:
             result["metrics"]["cost"] = cost
             result["metrics"]["cost_available"] = cost is not None
         except Exception as e:
-            result["metrics"]["attempt_latency"] = time.perf_counter() - start_time
-            logger.error(
-                "Task failed: task_id=%s provider=%s model=%s root=%s scale=%s variation=%s "
-                "error_type=%s\nTraceback:\n%s",
-                task.get("task_id"),
-                provider,
-                model,
-                root,
-                scale,
-                task["variation_name"],
-                type(e).__name__,
-                self._format_traceback(e),
-            )
-            result["error"] = str(e)
-            result["tests"]["overall_pass"] = False
-            result["tests"]["overall_status"] = (
-                "rate_limited"
-                if isinstance(e, ProviderRateLimitError)
-                else "generation_error"
-            )
+            self._log_task_failure(logger, task, e)
+            self._mark_generation_failed(result, e, time.perf_counter() - start_time)
             # Still save the result even on failure
             self._save_results(result, None, [], run_path, task)
             return result
 
         # Run tests
-        test_results = self.run_tests(
+        result["tests"] = self.run_tests(
             midi_data=midi_file,
-            root=root,
-            scale=scale,
-            prompt=original_prompt,
+            root=task["root"],
+            scale=task["scale"],
+            prompt=task["original_prompt"],
             tests=tests_to_run,
             test_params=task.get("test_params"),
         )
-        result["tests"] = test_results
         # Save results
         self._save_results(result, midi_file, messages, run_path, task)
 
         return result
+
+    def _run_batch(
+        self,
+        task: dict,
+        run_path: Path,
+        tests_to_run: list[str],
+        logger: logging.Logger | None = None,
+        prompt_override: str | None = None,
+    ) -> list[dict]:
+        """Generate one variation batch and score each loop as its own result.
+
+        Each loop is saved under ``results/<task_id>-b<n>`` with its JSON in
+        ``loop.json``. Core keeps a batch whole or not at all, so a failed batch
+        records ``batch_size`` failed results and the denominator stays fixed.
+        Every loop records the batch latency and an equal share of its cost.
+        """
+        size = task["batch_size"]
+        items = [
+            {**task, "task_id": f"{task['task_id']}-b{index + 1}", "batch_index": index}
+            for index in range(size)
+        ]
+        results = [self._new_result(item) for item in items]
+        logger = logger or logging.Logger(__name__)
+
+        start_time = time.perf_counter()
+        try:
+            adapter = EvalEngineAdapter(
+                run_path / "core_artifacts", prompt_override=prompt_override
+            )
+            loops, messages, cost = adapter.generate_variations(
+                description=task["original_prompt"],
+                key=task["root"],
+                scale=task["scale"],
+                model=task["model"],
+                provider=task["provider"],
+                count=size,
+                temperature=self.temperature,
+                use_thinking=task["use_thinking"],
+                effort=task["effort"],
+            )
+        except Exception as e:
+            self._log_task_failure(logger, task, e)
+            elapsed = time.perf_counter() - start_time
+            for item, result in zip(items, results, strict=True):
+                self._mark_generation_failed(result, e, elapsed)
+                self._save_results(result, None, [], run_path, item)
+            return results
+
+        elapsed = time.perf_counter() - start_time
+        share = cost / size if cost is not None else None
+        for item, result, (midi_file, loop) in zip(items, results, loops, strict=True):
+            result["metrics"]["api_latency"] = elapsed
+            result["metrics"]["attempt_latency"] = elapsed
+            result["metrics"]["cost"] = share
+            result["metrics"]["cost_available"] = share is not None
+            result["tests"] = self.run_tests(
+                midi_data=midi_file,
+                root=task["root"],
+                scale=task["scale"],
+                prompt=task["original_prompt"],
+                tests=tests_to_run,
+                test_params=task.get("test_params"),
+            )
+            self._save_results(result, midi_file, messages, run_path, item)
+            loop_path = run_path / "results" / item["task_id"] / "loop.json"
+            loop_path.write_text(loop.model_dump_json(indent=2), encoding="utf-8")
+        return results
 
     def _save_results(
         self,
