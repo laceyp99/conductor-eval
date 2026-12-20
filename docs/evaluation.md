@@ -119,11 +119,46 @@ results = evaluator.evaluate(
 | `duration` | Validates note durations match expected value | Detects from keywords: `quarter`, `eighth`, `sixteenth`, `16th`, `8th`, `half`, `whole` |
 | `monophony` | Validates that completed notes never overlap | None; no parameters required |
 | `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | None; set `min_voices` in `test_params` (default: `2`) |
-| `chord_progression` | Validates diatonic chord pitch classes at fixed harmonic boundaries | None; set `progression` and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
+| `chord_progression` | Validates the diatonic chord in each fixed harmonic span, read from the notes that start in it. Block and rolled chords pass and a melody over the chord is ignored; a chord held over from an earlier span or entering early fails; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
 | `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
 | `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
+| `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
+| `chord_release` | Validates that the chord in every span ends when the span ends; a melody over it is ignored | None; set `beats_per_chord` and `chord_count` in `test_params` |
+| `chord_roll` | Validates that every chord span is staggered: the span's chord begins at two or more different times, and a melody over a block chord doesn't count | None; set `beats_per_chord` and `chord_count` in `test_params` |
 
 The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
+
+### Grading Chord Progressions
+
+`harmonic_rhythm` and `chord_event_positions` grade exact note positions, so
+they suit prompts like "block chords on every beat". The span checks
+(`chord_spans`, `chord_release`, `chord_roll`) and `chord_progression` instead
+split the loop into spans of `beats_per_chord` beats, so block, rolled, and
+re-struck chords can all be graded. Give each span check the same values, such
+as `{"beats_per_chord": 4, "chord_count": 4}` for one chord per bar, and leave
+out `chord_release` for re-struck or rhythmic chords.
+
+A note belongs to the span it starts in. A chord held over from an earlier span
+leaves the later span empty, and a chord that starts early, even a sixteenth
+before the bar line, counts toward the earlier span. Both fail, so the checks
+grade the chord rhythm the prompt asked for.
+
+Core writes chords and melody to one MIDI track, so `chord_progression`,
+`chord_release`, and `chord_roll` find each span's chord by its shape: the
+largest group of notes that end together. If two or more of them start together
+first, they are a block chord and later notes are melody; otherwise the chord is
+rolled and the whole group counts. A chord tone cut short because the melody
+repeats its pitch still counts as held. Two cases stay ambiguous in MIDI:
+
+- A melody note held from the chord's first tick to its release counts as a
+  chord tone, so a B held over C major reads as Cmaj7.
+- An unwanted chord tone that the melody repeats reads as melody.
+
+In `progression`, a plain numeral is a triad and a numeral with `7` or `maj7` is
+the scale's seventh chord: `["ii7", "V7", "Imaj7", "vi7"]` in C major is Dm7,
+G7, Cmaj7, Am7. A suffix the scale doesn't give, such as `I7` in major, is an
+error, and half-diminished sevenths (`vii` in major, `ii` in minor) aren't
+supported.
 
 ### Overriding the System Prompt
 

@@ -500,6 +500,53 @@ def test_run_tests_injects_root_and_scale_into_chord_progression(tmp_path):
     assert results["overall_pass"] is True
 
 
+def test_run_tests_grades_rolled_chord_with_span_checks(tmp_path):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    midi = MidiFile(ticks_per_beat=480)
+    track = midi.add_track()
+    # Rolled: each tone enters one sixteenth later, and all release at beat 4.
+    track.append(Message("note_on", note=60, velocity=80, time=0))
+    track.append(Message("note_on", note=64, velocity=80, time=120))
+    track.append(Message("note_on", note=67, velocity=80, time=120))
+    track.append(Message("note_off", note=60, velocity=0, time=1680))
+    track.append(Message("note_off", note=64, velocity=0, time=0))
+    track.append(Message("note_off", note=67, velocity=0, time=0))
+    spans = {"beats_per_chord": 4, "chord_count": 1}
+
+    results = evaluator.run_tests(
+        midi_data=midi,
+        root="C",
+        scale="major",
+        prompt="a rolled C major chord",
+        tests=["chord_spans", "chord_release", "chord_roll"],
+        test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
+    )
+
+    assert results["chord_spans"]["status"] == "passed"
+    assert results["chord_release"]["status"] == "passed"
+    assert results["chord_roll"]["status"] == "passed"
+    assert results["overall_pass"] is True
+
+
+def test_run_tests_marks_span_checks_ineligible_for_empty_midi(tmp_path):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    spans = {"beats_per_chord": 4, "chord_count": 4}
+
+    results = evaluator.run_tests(
+        midi_data=MidiFile(ticks_per_beat=480),
+        root="C",
+        scale="major",
+        prompt="a chord progression",
+        tests=["chord_spans", "chord_release", "chord_roll"],
+        test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
+    )
+
+    assert results["chord_spans"]["status"] == "ineligible"
+    assert results["chord_release"]["status"] == "ineligible"
+    assert results["chord_roll"]["status"] == "ineligible"
+    assert results["overall_status"] == "ineligible"
+
+
 def test_run_tests_uses_explicit_duration_before_prompt_detection(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     midi = MidiFile(ticks_per_beat=480)
