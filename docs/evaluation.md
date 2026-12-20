@@ -130,71 +130,35 @@ The `scale` test always runs since root and scale are always applied to prompts.
 
 ### Grading Chord Progressions
 
-`harmonic_rhythm` and `chord_event_positions` grade exact note start
-positions, so only block chords on the expected grid pass. Use them when the
-prompt asks for that, for example "block chords on every beat".
+`harmonic_rhythm` and `chord_event_positions` grade exact note positions, so
+they suit prompts like "block chords on every beat". The span checks
+(`chord_spans`, `chord_release`, `chord_roll`) and `chord_progression` instead
+split the loop into spans of `beats_per_chord` beats, so block, rolled, and
+re-struck chords can all be graded. Give each span check the same values, such
+as `{"beats_per_chord": 4, "chord_count": 4}` for one chord per bar, and leave
+out `chord_release` for re-struck or rhythmic chords.
 
-`chord_spans`, `chord_release`, and `chord_roll` grade when the chord changes
-instead. The loop is split into `chord_count` spans of `beats_per_chord`
-beats, and each note belongs to the span it starts in. A note held over from an
-earlier span never counts toward a later one.
+A note belongs to the span it starts in. A chord held over from an earlier span
+leaves the later span empty, and a chord that starts early, even a sixteenth
+before the bar line, counts toward the earlier span. Both fail, so the checks
+grade the chord rhythm the prompt asked for.
 
-- `chord_spans` passes when, in every span, at least `min_voices` of that
-  span's notes sound together at some moment. Block, rolled, and re-struck
-  chords all pass; an empty span or a broken chord that never stacks fails.
-- `chord_release` passes when every span's chord ends exactly at the end of its
-  span. Rolled tones may enter late but release together at the chord change.
-  If a span has no chord of three or more notes, or strikes more than one,
-  every note in it must end with the span.
-- `chord_roll` passes when, in every span, the span's chord begins at two or
-  more different times. A block chord fails, even with a melody over it or
-  struck twice. It doesn't grade the spacing between entries. Use it only when
-  the prompt asks for staggered entries.
-
-Core places notes on a sixteenth-note grid, so the smallest stagger it can
-write is one sixteenth (125 ms at 120 BPM). A player's roll is usually much
-faster than that, so a prompt that only says "rolled" can fairly be answered
-with block chords. Ask for the stagger in grid terms when grading it:
-
-```python
-spans = {"beats_per_chord": 4, "chord_count": 4}
-results = evaluator.evaluate(
-    prompts=(
-        "a chord progression, one chord per bar, "
-        "each chord tone entering one sixteenth note after the last"
-    ),
-    roots=["C"],
-    models=["qwen3.5:4b"],
-    run_name="staggered_chords",
-    tests=["chord_spans", "chord_release", "chord_roll"],
-    test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
-)
-```
-
-For re-struck or rhythmic chords, use `chord_spans` without `chord_release`.
-None of these checks reads which chord was played; use `chord_progression`
-for that. It uses the same spans: only notes that start in a span count, so a
-chord written once and held for two spans fails the second one. A chord pushed
-in early, such as one that starts a sixteenth before the bar line, lands in the
-earlier span, so both spans fail.
-
-A plain numeral in `progression` is a triad, so a played seventh fails it. A
-numeral with a suffix is the scale's seventh chord, so a plain triad fails it:
-`["ii7", "V7", "Imaj7", "vi7"]` in C major is Dm7, G7, Cmaj7, Am7. A suffix the
-scale doesn't give, such as `I7` in major, is an error. Half-diminished sevenths
-(`vii` in major, `ii` in minor) aren't supported.
-
-`chord_progression`, `chord_release`, and `chord_roll` allow a melody over the
-chord. Core writes chords and melody to one MIDI track, so the checks find the chord by its
-shape: the largest group of notes in the span that end together. If two or more
-of those start together first, they are the chord and later notes are melody;
-otherwise the chord is rolled and the whole group counts. When the melody
-repeats a chord tone's pitch, MIDI cuts the chord tone short, and the checks
-still count it as played and held. Two cases stay ambiguous in MIDI:
+Core writes chords and melody to one MIDI track, so `chord_progression`,
+`chord_release`, and `chord_roll` find each span's chord by its shape: the
+largest group of notes that end together. If two or more of them start together
+first, they are a block chord and later notes are melody; otherwise the chord is
+rolled and the whole group counts. A chord tone cut short because the melody
+repeats its pitch still counts as held. Two cases stay ambiguous in MIDI:
 
 - A melody note held from the chord's first tick to its release counts as a
   chord tone, so a B held over C major reads as Cmaj7.
 - An unwanted chord tone that the melody repeats reads as melody.
+
+In `progression`, a plain numeral is a triad and a numeral with `7` or `maj7` is
+the scale's seventh chord: `["ii7", "V7", "Imaj7", "vi7"]` in C major is Dm7,
+G7, Cmaj7, Am7. A suffix the scale doesn't give, such as `I7` in major, is an
+error, and half-diminished sevenths (`vii` in major, `ii` in minor) aren't
+supported.
 
 ### Overriding the System Prompt
 
