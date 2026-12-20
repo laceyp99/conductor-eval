@@ -265,6 +265,10 @@ def chord_progression_test(
     chord from its first tick to its release can't be told apart from a chord
     tone, so it counts as one. How long the chord lasts is left to
     ``chord_release``.
+
+    Only notes that start inside a span count toward it, as in the span
+    checks. A chord held over from an earlier span leaves the later span
+    empty, and a chord that enters early counts toward the earlier span.
     """
     if not isinstance(strict, bool):
         raise ValueError("strict must be a boolean")
@@ -518,11 +522,13 @@ def chord_release_test(midi, beats_per_chord, chord_count):
 def chord_roll_test(midi, beats_per_chord, chord_count):
     """Test that every chord span is staggered rather than struck as a block.
 
-    A span passes when the notes starting inside it begin at two or more
-    different times. The spacing between entries is not graded. Pair it with
-    ``chord_spans`` and ``chord_release`` so the staggered tones still stack
-    into one chord per span. A note starting after the last span fails the
-    check.
+    A span passes when its chord's notes begin at two or more different times.
+    The chord is found as in ``chord_progression`` (see
+    ``_split_chord_from_melody``), so a melody over a block chord doesn't make
+    it pass, and neither does a block chord struck twice. The spacing between
+    entries is not graded. Pair it with ``chord_spans`` and ``chord_release``
+    so the staggered tones still stack into one chord per span. A note
+    starting after the last span fails the check.
     """
     span_ticks, spans, outside, total = _notes_by_chord_span(
         midi, beats_per_chord, chord_count
@@ -530,7 +536,8 @@ def chord_roll_test(midi, beats_per_chord, chord_count):
 
     span_results = []
     for index, notes in enumerate(spans):
-        entries = sorted({note.start_tick for note in notes})
+        chord, _, _ = _split_chord_from_melody(notes)
+        entries = sorted({note.start_tick for note in chord})
         span_results.append(
             {
                 **_span_bounds(index, span_ticks, midi.ticks_per_beat),

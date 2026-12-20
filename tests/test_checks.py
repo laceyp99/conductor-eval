@@ -579,6 +579,22 @@ def test_chord_roll_fails_block_chords():
     ]
 
 
+@pytest.mark.parametrize(
+    ("chord_notes", "passed"),
+    [(block_chord_notes, False), (rolled_chord_notes, True)],
+    ids=["block", "rolled"],
+)
+def test_chord_roll_grades_the_chord_under_a_melody(chord_notes, passed):
+    melody = [
+        (pitch, bar * 4 + beat, bar * 4 + beat + 1)
+        for bar in range(4)
+        for beat, pitch in enumerate((72, 74, 76, 77))
+    ]
+    midi = make_timed_midi(chord_notes(MAJOR_CHORDS) + melody)
+
+    assert chord_roll_test(midi, **WHOLE_BAR_SPANS)["passed"] is passed
+
+
 def test_span_checks_fail_notes_after_last_span():
     notes = [*rolled_chord_notes(MAJOR_CHORDS), (60, 16, 17)]
     midi = make_timed_midi(notes)

@@ -119,12 +119,12 @@ results = evaluator.evaluate(
 | `duration` | Validates note durations match expected value | Detects from keywords: `quarter`, `eighth`, `sixteenth`, `16th`, `8th`, `half`, `whole` |
 | `monophony` | Validates that completed notes never overlap | None; no parameters required |
 | `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | None; set `min_voices` in `test_params` (default: `2`) |
-| `chord_progression` | Validates the diatonic chord in each fixed harmonic span. Block and rolled chords pass and a melody over the chord is ignored; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
+| `chord_progression` | Validates the diatonic chord in each fixed harmonic span, read from the notes that start in it. Block and rolled chords pass and a melody over the chord is ignored; a chord held over from an earlier span or entering early fails; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
 | `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
 | `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
 | `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
 | `chord_release` | Validates that the chord in every span ends when the span ends; a melody over it is ignored | None; set `beats_per_chord` and `chord_count` in `test_params` |
-| `chord_roll` | Validates that every chord span is staggered: the notes starting in the span begin at two or more different times | None; set `beats_per_chord` and `chord_count` in `test_params` |
+| `chord_roll` | Validates that every chord span is staggered: the span's chord begins at two or more different times, and a melody over a block chord doesn't count | None; set `beats_per_chord` and `chord_count` in `test_params` |
 
 The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
 
@@ -146,11 +146,10 @@ earlier span never counts toward a later one.
   span. Rolled tones may enter late but release together at the chord change.
   If a span has no chord of three or more notes, or strikes more than one,
   every note in it must end with the span.
-- `chord_roll` passes when, in every span, that span's notes begin at two or
-  more different times, so a block chord fails. It doesn't grade the spacing
-  between entries. A chord struck twice in one span also has two entry times,
-  so pair it with `chord_release`. Use it only when the prompt asks for
-  staggered entries.
+- `chord_roll` passes when, in every span, the span's chord begins at two or
+  more different times. A block chord fails, even with a melody over it or
+  struck twice. It doesn't grade the spacing between entries. Use it only when
+  the prompt asks for staggered entries.
 
 Core places notes on a sixteenth-note grid, so the smallest stagger it can
 write is one sixteenth (125 ms at 120 BPM). A player's roll is usually much
@@ -173,7 +172,11 @@ results = evaluator.evaluate(
 ```
 
 For re-struck or rhythmic chords, use `chord_spans` without `chord_release`.
-Neither check reads which chord was played; use `chord_progression` for that.
+None of these checks reads which chord was played; use `chord_progression`
+for that. It uses the same spans: only notes that start in a span count, so a
+chord written once and held for two spans fails the second one. A chord pushed
+in early, such as one that starts a sixteenth before the bar line, lands in the
+earlier span, so both spans fail.
 
 A plain numeral in `progression` is a triad, so a played seventh fails it. A
 numeral with a suffix is the scale's seventh chord, so a plain triad fails it:
@@ -181,8 +184,8 @@ numeral with a suffix is the scale's seventh chord, so a plain triad fails it:
 scale doesn't give, such as `I7` in major, is an error. Half-diminished sevenths
 (`vii` in major, `ii` in minor) aren't supported.
 
-`chord_progression` and `chord_release` allow a melody over the chord. Core
-writes chords and melody to one MIDI track, so the checks find the chord by its
+`chord_progression`, `chord_release`, and `chord_roll` allow a melody over the
+chord. Core writes chords and melody to one MIDI track, so the checks find the chord by its
 shape: the largest group of notes in the span that end together. If two or more
 of those start together first, they are the chord and later notes are melody;
 otherwise the chord is rolled and the whole group counts. When the melody
