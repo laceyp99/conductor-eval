@@ -2,8 +2,7 @@
 Evaluator class for unified MIDI loop generation testing across models.
 
 This module provides a flexible evaluation framework that can:
-- Test multiple prompts across multiple models
-- Auto-detect test parameters from prompt text
+- Test named cases across multiple models
 - Support async execution for cloud providers and sync for local (Ollama)
 - Save structured results including MIDI files, chat history, and test results
 """
@@ -14,9 +13,10 @@ import json
 import logging
 import time
 import traceback
+from copy import deepcopy
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import ClassVar
 from uuid import uuid4
 
 from conductor_core import (
@@ -29,24 +29,18 @@ from conductor_core import (
 )
 from conductor_core.errors import ProviderRateLimitError
 from conductor_core.models import Loop
-from conductor_core.music import DURATION_KEYWORDS, get_model_info
+from conductor_core.music import get_model_info
 from conductor_core.providers import ollama as ollama_api
 from mido import MidiFile
 from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 
-from conductor_eval.checks import (
-    chord_event_positions_test,
-    chord_progression_test,
-    chord_release_test,
-    chord_roll_test,
-    chord_spans_test,
-    duration_test,
-    harmonic_rhythm_test,
-    monophony_test,
-    polyphony_test,
-    scale_test,
+from conductor_eval.cases import (
+    AVAILABLE_TESTS,
+    SCHEMA_VERSION,
+    EvaluationCase,
+    validate_cases,
 )
 from conductor_eval.outcomes import get_overall_status
 from conductor_eval.paths import get_evaluations_dir
@@ -190,48 +184,10 @@ def confirm_direct_evaluation(input_func=None) -> bool:
 
 
 class Evaluator:
-    """
-    Unified evaluation framework for testing MIDI loop generation across models.
+    """Evaluate explicit musical cases across models, roots and reasoning modes."""
 
-    Usage:
-        evaluator = Evaluator()
-        results = evaluator.evaluate(
-            prompts="an arpeggiator using only quarter notes",
-            roots=["C", "G"],
-            models="openai",
-            run_name="quarter_arp_test"
-        )
-
-    Attributes:
-        SCALES: List of scales to test (always major and minor)
-        AVAILABLE_TESTS: Registry of available test functions
-    """
-
-    SCALES: ClassVar[list[str]] = ["major", "minor"]
     MAX_CLOUD_CONCURRENCY = 4
-
-    AVAILABLE_TESTS: ClassVar[dict[str, object]] = {
-        "scale": scale_test,
-        "duration": duration_test,
-        "monophony": monophony_test,
-        "polyphony": polyphony_test,
-        "chord_progression": chord_progression_test,
-        "harmonic_rhythm": harmonic_rhythm_test,
-        "chord_event_positions": chord_event_positions_test,
-        "chord_spans": chord_spans_test,
-        "chord_release": chord_release_test,
-        "chord_roll": chord_roll_test,
-    }
-
-    @classmethod
-    def _with_required_scale_test(cls, tests: list[str]) -> list[str]:
-        """Validate selected tests and include the always-on scale check once."""
-        unknown = sorted(set(tests) - set(cls.AVAILABLE_TESTS))
-        if unknown:
-            raise ValueError("Unknown tests: " + ", ".join(unknown))
-        if "scale" in tests:
-            return list(tests)
-        return ["scale", *tests]
+    AVAILABLE_TESTS = AVAILABLE_TESTS
 
     @staticmethod
     def _has_substantive_evidence(test_name: str, test_result: dict) -> bool:
@@ -255,9 +211,7 @@ class Evaluator:
     @staticmethod
     def _is_overall_eligible(test_results: dict) -> bool:
         """Return whether a result belongs in an overall pass-rate denominator."""
-        if "overall_status" in test_results:
-            return test_results["overall_status"] in {"passed", "failed"}
-        return "overall_pass" in test_results
+        return test_results.get("overall_status") in {"passed", "failed"}
 
     def __init__(
         self,
@@ -312,13 +266,11 @@ class Evaluator:
 
     def evaluate(
         self,
-        prompts: str | list[str],
+        cases: list[EvaluationCase],
         roots: list[str],
         models: str | list[str] = "all",
         run_name: str | None = None,
-        tests: list[str] | None = None,
         test_reasoning: bool = False,
-        test_params: dict[str, dict] | None = None,
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
         prompt_override: str | None = None,
         batch_size: int | None = None,
@@ -328,15 +280,11 @@ class Evaluator:
         Run evaluation across all specified combinations.
 
         Args:
-            prompts: Complete prompt(s) - will have " in {root} {scale}" appended.
+            cases: Named prompts with explicit expectations and optional scales.
             roots: List of root notes to test (e.g., ["C", "D", "F#"]).
             models: "all" | provider name ("openai", "ollama", etc.) | list of model names.
             run_name: Name for this evaluation run (used in output directory). Required.
-            tests: List of test names to run (default: ["scale", "duration"]).
-                   "scale" always runs. Others auto-detect params from prompt.
             test_reasoning: If True, test all thinking modes and effort levels for compatible models.
-            test_params: Explicit keyword arguments for named tests. Duration parameters override
-                         prompt detection; omitted duration parameters still use keyword detection.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
             prompt_override: Optional system prompt passed to Core for every task in
                 the run. When None, Core uses its default loop prompt, or its
@@ -357,8 +305,6 @@ class Evaluator:
                 negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
         """
-        if tests is None:
-            tests = ["scale", "duration"]
         if run_name is None:
             raise ValueError("run_name is required")
         if (
@@ -383,12 +329,7 @@ class Evaluator:
             if ollama_num_ctx <= 0:
                 raise ValueError("ollama_num_ctx must be positive")
 
-        tests = self._with_required_scale_test(tests)
-        test_params = self._validate_test_params(tests, test_params)
-
-        # Normalize prompts to list
-        if isinstance(prompts, str):
-            prompts = [prompts]
+        cases = validate_cases(cases)
 
         run_path, run_id, timestamp = self._create_run_directory(run_name)
         logger, handler = self._create_run_logger(run_path, run_id)
@@ -402,12 +343,10 @@ class Evaluator:
                 "run_id": run_id,
                 "run_name": run_name,
                 "timestamp": timestamp,
-                "prompts": prompts,
+                "schema_version": SCHEMA_VERSION,
+                "cases": [asdict(case) for case in cases],
                 "roots": roots,
-                "scales": self.SCALES,
                 "models": [(p, m) for p, m in resolved_models],
-                "tests": tests,
-                "test_params": test_params,
                 "test_reasoning": test_reasoning,
                 "temperature": self.temperature,
                 "max_cloud_concurrency": max_cloud_concurrency,
@@ -430,12 +369,10 @@ class Evaluator:
 
             # Generate all task combinations
             tasks = self._generate_tasks(
-                prompts=prompts,
+                cases=cases,
                 roots=roots,
                 resolved_models=resolved_models,
-                tests=tests,
                 test_reasoning=test_reasoning,
-                test_params=test_params,
             )
             for task in tasks:
                 if batch_size is not None:
@@ -459,7 +396,6 @@ class Evaluator:
                     self._run_async_batch(
                         async_tasks,
                         run_path,
-                        tests,
                         logger,
                         max_cloud_concurrency,
                         prompt_override,
@@ -470,7 +406,7 @@ class Evaluator:
             # Run sync tasks (Ollama)
             if sync_tasks:
                 sync_results = self._run_sync_batch(
-                    sync_tasks, run_path, tests, logger, prompt_override
+                    sync_tasks, run_path, logger, prompt_override
                 )
                 all_results.extend(sync_results)
 
@@ -497,197 +433,52 @@ class Evaluator:
         midi_data: MidiFile,
         root: str,
         scale: str,
-        prompt: str,
-        tests: list[str],
-        test_params: dict[str, dict] | None = None,
+        test_params: dict[str, dict],
     ) -> dict:
-        """
-        Run specified tests on MIDI data.
+        """Grade one loop using the case's explicit checks and mandatory scale."""
+        unknown = set(test_params) - self.AVAILABLE_TESTS.keys()
+        if unknown:
+            raise ValueError("Unknown tests: " + ", ".join(sorted(unknown)))
 
-        Args:
-            midi_data: The MIDI file object to test.
-            root: Root note used in generation.
-            scale: Scale used in generation.
-            prompt: Original prompt (for parameter detection).
-            tests: List of test names to run.
-            test_params: Explicit keyword arguments keyed by test name.
-
-        Returns:
-            dict: Test results with format:
-                {
-                    "scale": {...results...},
-                    "duration": {...results...} or {"skipped": "reason"},
-                    "overall_pass": bool
-                }
-        """
-        tests = self._with_required_scale_test(tests)
         results = {}
-        all_passed = True
-        substantive_checks = 0
-        check_error_occurred = False
-        test_params = self._validate_test_params(tests, test_params)
+        for name, params in {"scale": {}, **test_params}.items():
+            if name in {"scale", "chord_progression"}:
+                params = {**params, "root": root, "scale": scale}
+            try:
+                result = self.AVAILABLE_TESTS[name](midi_data, **params)
+                eligible = self._has_substantive_evidence(name, result)
+                passed = eligible and result.get("passed", result.get("incorrect") == 0)
+                results[name] = {
+                    **result,
+                    "params": params,
+                    "ran": True,
+                    "eligible": eligible,
+                    "passed": passed,
+                    "status": "passed"
+                    if passed
+                    else "failed"
+                    if eligible
+                    else "ineligible",
+                }
+            except Exception as error:
+                results[name] = {
+                    "params": params,
+                    "ran": False,
+                    "eligible": False,
+                    "passed": False,
+                    "status": "check_error",
+                    "error": str(error),
+                }
 
-        for test_name in tests:
-            if test_name not in self.AVAILABLE_TESTS:
-                results[test_name] = {"skipped": f"Unknown test: {test_name}"}
-                continue
-
-            test_func = self.AVAILABLE_TESTS[test_name]
-
-            if test_name == "scale":
-                # Scale test always runs with provided root/scale
-                try:
-                    test_result = test_func(midi_data, root, scale)
-                    test_result["ran"] = True
-                    test_result["eligible"] = self._has_substantive_evidence(
-                        test_name, test_result
-                    )
-                    test_result["passed"] = (
-                        test_result["eligible"] and test_result.get("incorrect", 0) == 0
-                    )
-                    test_result["status"] = (
-                        "passed"
-                        if test_result["passed"]
-                        else "failed"
-                        if test_result["eligible"]
-                        else "ineligible"
-                    )
-                    test_result["params"] = {"root": root, "scale": scale}
-                    results[test_name] = test_result
-                    if test_result["eligible"]:
-                        substantive_checks += 1
-                    if not test_result["passed"] and test_result["eligible"]:
-                        all_passed = False
-                except Exception as e:
-                    results[test_name] = {
-                        "ran": False,
-                        "eligible": False,
-                        "status": "check_error",
-                        "error": str(e),
-                    }
-                    all_passed = False
-                    check_error_occurred = True
-
-            elif test_name == "duration":
-                explicit_params = test_params.get(test_name, {})
-                detected_params = self._detect_test_params(prompt, test_name)
-                resolved_params = {**detected_params, **explicit_params}
-                if "duration" not in resolved_params:
-                    results[test_name] = {
-                        "ran": False,
-                        "eligible": False,
-                        "status": "ineligible",
-                        "skipped": "No duration keyword detected in prompt",
-                    }
-                else:
-                    try:
-                        duration_value = resolved_params["duration"]
-                        test_result = test_func(midi_data, duration_value)
-                        test_result["ran"] = True
-                        test_result["eligible"] = self._has_substantive_evidence(
-                            test_name, test_result
-                        )
-                        test_result["passed"] = (
-                            test_result["eligible"]
-                            and test_result.get("incorrect", 0) == 0
-                        )
-                        test_result["status"] = (
-                            "passed"
-                            if test_result["passed"]
-                            else "failed"
-                            if test_result["eligible"]
-                            else "ineligible"
-                        )
-                        test_result["params"] = {"duration": duration_value}
-                        test_result["detected_from_prompt"] = (
-                            "duration" not in explicit_params
-                        )
-                        results[test_name] = test_result
-                        if test_result["eligible"]:
-                            substantive_checks += 1
-                        if not test_result["passed"] and test_result["eligible"]:
-                            all_passed = False
-                    except Exception as e:
-                        results[test_name] = {
-                            "ran": False,
-                            "eligible": False,
-                            "status": "check_error",
-                            "error": str(e),
-                        }
-                        all_passed = False
-                        check_error_occurred = True
-
-            else:
-                detected_params = self._detect_test_params(prompt, test_name)
-                resolved_params = {**detected_params, **test_params.get(test_name, {})}
-                if test_name == "chord_progression":
-                    resolved_params.update({"root": root, "scale": scale})
-                try:
-                    test_result = test_func(midi_data, **resolved_params)
-                    test_result["ran"] = True
-                    test_result["eligible"] = self._has_substantive_evidence(
-                        test_name, test_result
-                    )
-                    test_result["passed"] = test_result["eligible"] and test_result.get(
-                        "passed", test_result.get("incorrect", 0) == 0
-                    )
-                    test_result["status"] = (
-                        "passed"
-                        if test_result["passed"]
-                        else "failed"
-                        if test_result["eligible"]
-                        else "ineligible"
-                    )
-                    test_result["params"] = resolved_params
-                    results[test_name] = test_result
-                    if test_result["eligible"]:
-                        substantive_checks += 1
-                    if test_result["eligible"] and not test_result["passed"]:
-                        all_passed = False
-                except Exception as e:
-                    results[test_name] = {
-                        "ran": False,
-                        "eligible": False,
-                        "status": "check_error",
-                        "error": str(e),
-                    }
-                    all_passed = False
-                    check_error_occurred = True
-
-        results["overall_pass"] = all_passed and substantive_checks > 0
-        results["overall_status"] = (
-            "check_error"
-            if check_error_occurred
-            else "passed"
-            if results["overall_pass"]
-            else "failed"
-            if substantive_checks > 0 and not all_passed
-            else "ineligible"
+        statuses = {check["status"] for check in results.values()}
+        # A known failure still counts when a different check lacks evidence.
+        results["overall_status"] = next(
+            status
+            for status in ("check_error", "failed", "ineligible", "passed")
+            if status in statuses
         )
+        results["overall_pass"] = results["overall_status"] == "passed"
         return results
-
-    @staticmethod
-    def _validate_test_params(
-        tests: list[str], test_params: dict[str, dict] | None
-    ) -> dict:
-        """Validate and copy explicit test arguments."""
-        if test_params is None:
-            return {}
-        if not isinstance(test_params, dict):
-            raise ValueError("test_params must be a dictionary keyed by test name")
-
-        unselected = sorted(set(test_params) - set(tests))
-        if unselected:
-            raise ValueError(
-                "test_params contains unselected tests: " + ", ".join(unselected)
-            )
-
-        validated = {}
-        for test_name, params in test_params.items():
-            if not isinstance(params, dict):
-                raise ValueError(f"test_params[{test_name!r}] must be a dictionary")
-            validated[test_name] = dict(params)
-        return validated
 
     def _resolve_models(
         self, models: str | list[str], logger: logging.Logger
@@ -820,54 +611,20 @@ class Evaluator:
 
         return {"extended_thinking": False, "effort_options": []}
 
-    def _detect_test_params(self, prompt: str, test_name: str) -> dict:
-        """
-        Extract test parameters from prompt text using keyword matching.
-
-        Args:
-            prompt: The full prompt string
-            test_name: Name of the test
-
-        Returns:
-            dict: Detected parameters, or empty dict if not found
-        """
-        if test_name == "duration":
-            prompt_lower = prompt.lower()
-            for keyword, duration_value in DURATION_KEYWORDS.items():
-                if keyword in prompt_lower:
-                    return {"duration": duration_value}
-            return {}
-
-        return {}
-
     def _generate_tasks(
         self,
-        prompts: list[str],
+        cases: list[EvaluationCase],
         roots: list[str],
         resolved_models: list[tuple[str, str]],
-        tests: list[str],
         test_reasoning: bool,
-        test_params: dict[str, dict] | None = None,
     ) -> list[dict]:
-        """
-        Generate all task combinations to run.
-
-        Args:
-            prompts: List of base prompts
-            roots: List of root notes
-            resolved_models: List of (provider, model) tuples
-            tests: List of test names
-            test_reasoning: Whether to test reasoning variations
-            test_params: Explicit keyword arguments keyed by test name
-
-        Returns:
-            list: List of task dictionaries
-        """
+        """Expand each case across its selected scales and run dimensions."""
         tasks = []
 
-        for prompt in prompts:
+        for case in cases:
+            prompt = case.prompt
             for root in roots:
-                for scale in self.SCALES:
+                for scale in case.scales:
                     full_prompt = f"{prompt} in {root} {scale}"
 
                     for provider, model in resolved_models:
@@ -888,10 +645,8 @@ class Evaluator:
                                 "use_thinking": variation["use_thinking"],
                                 "effort": variation["effort"],
                                 "variation_name": variation["name"],
-                                "test_params": {
-                                    name: dict(params)
-                                    for name, params in (test_params or {}).items()
-                                },
+                                "case_name": case.name,
+                                "test_params": deepcopy(case.test_params),
                             }
                             for variation in variations
                         )
@@ -991,7 +746,6 @@ class Evaluator:
         self,
         tasks: list[dict],
         run_path: Path,
-        tests_to_run: list[str],
         logger: logging.Logger,
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
         prompt_override: str | None = None,
@@ -1002,7 +756,6 @@ class Evaluator:
         Args:
             tasks: List of task dictionaries
             run_path: Path to save results
-            tests_to_run: List of test names to run
 
         Returns:
             list: List of result dictionaries
@@ -1032,7 +785,6 @@ class Evaluator:
                     self._run_task,
                     task=task,
                     run_path=run_path,
-                    tests_to_run=tests_to_run,
                     logger=logger,
                     prompt_override=prompt_override,
                 )
@@ -1114,7 +866,6 @@ class Evaluator:
         self,
         tasks: list[dict],
         run_path: Path,
-        tests_to_run: list[str],
         logger: logging.Logger,
         prompt_override: str | None = None,
     ) -> list[dict]:
@@ -1124,7 +875,6 @@ class Evaluator:
         Args:
             tasks: List of task dictionaries
             run_path: Path to save results
-            tests_to_run: List of test names to run
 
         Returns:
             list: List of result dictionaries
@@ -1143,11 +893,7 @@ class Evaluator:
 
         with Live(table, console=self.console, refresh_per_second=2) as live:
             for task in tasks:
-                results.extend(
-                    self._run_task(
-                        task, run_path, tests_to_run, logger, prompt_override
-                    )
-                )
+                results.extend(self._run_task(task, run_path, logger, prompt_override))
 
                 # Update table
                 new_table = Table(
@@ -1205,7 +951,6 @@ class Evaluator:
         self,
         task: dict,
         run_path: Path,
-        tests_to_run: list[str],
         logger: logging.Logger | None = None,
         prompt_override: str | None = None,
     ) -> list[dict]:
@@ -1213,7 +958,6 @@ class Evaluator:
         arguments = {
             "task": task,
             "run_path": run_path,
-            "tests_to_run": tests_to_run,
             "logger": logger,
             "prompt_override": prompt_override,
         }
@@ -1224,6 +968,9 @@ class Evaluator:
     def _new_result(self, task: dict) -> dict:
         """Build the result record for one loop, before generation."""
         result = {
+            "schema_version": SCHEMA_VERSION,
+            "case_name": task["case_name"],
+            "test_params": task["test_params"],
             "task_id": task.get("task_id"),
             "model": task["model"],
             "provider": task["provider"],
@@ -1286,7 +1033,6 @@ class Evaluator:
         self,
         task: dict,
         run_path: Path,
-        tests_to_run: list[str],
         logger: logging.Logger | None = None,
         prompt_override: str | None = None,
     ) -> dict:
@@ -1296,7 +1042,6 @@ class Evaluator:
         Args:
             task: Task dictionary with all parameters
             run_path: Path to save results
-            tests_to_run: List of test names to run
 
         Returns:
             dict: Result dictionary
@@ -1339,9 +1084,7 @@ class Evaluator:
             midi_data=midi_file,
             root=task["root"],
             scale=task["scale"],
-            prompt=task["original_prompt"],
-            tests=tests_to_run,
-            test_params=task.get("test_params"),
+            test_params=task["test_params"],
         )
         # Save results
         self._save_results(result, midi_file, messages, run_path, task)
@@ -1352,7 +1095,6 @@ class Evaluator:
         self,
         task: dict,
         run_path: Path,
-        tests_to_run: list[str],
         logger: logging.Logger | None = None,
         prompt_override: str | None = None,
     ) -> list[dict]:
@@ -1414,9 +1156,7 @@ class Evaluator:
                 midi_data=midi_file,
                 root=task["root"],
                 scale=task["scale"],
-                prompt=task["original_prompt"],
-                tests=tests_to_run,
-                test_params=task.get("test_params"),
+                test_params=task["test_params"],
             )
             self._save_results(result, midi_file, messages, run_path, item)
             loop_path = run_path / "results" / item["task_id"] / "loop.json"
@@ -1716,6 +1456,7 @@ class Evaluator:
             for key in (
                 "provider",
                 "model",
+                "case_name",
                 "original_prompt",
                 "full_prompt",
                 "root",
@@ -1740,10 +1481,13 @@ def main() -> None:
 
     evaluator = Evaluator(output_dir="runs", temperature=0.0)
     evaluator.evaluate(
-        prompts=[
-            "An arpeggiator in only quarter notes",
-            "An arpeggiator in only eighth notes",
-            "An arpeggiator in only sixteenth notes",
+        cases=[
+            EvaluationCase(
+                name=f"{duration} arp",
+                prompt=f"An arpeggiator in only {duration} notes",
+                test_params={"duration": {"duration": duration}},
+            )
+            for duration in ("quarter", "eighth", "sixteenth")
         ],
         roots=["C", "A", "F#", "Eb"],
         models=[
@@ -1758,7 +1502,6 @@ def main() -> None:
             "claude-opus-4-5",
         ],
         run_name="top cloud models",
-        tests=["scale", "duration"],
         test_reasoning=True,
     )
 

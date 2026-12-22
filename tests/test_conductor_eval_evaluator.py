@@ -18,7 +18,7 @@ from conductor_core.variations import (
 from mido import Message, MidiFile
 
 import conductor_eval.evaluator as evaluator_module
-from conductor_eval import EvalEngineAdapter, Evaluator
+from conductor_eval import EvalEngineAdapter, EvaluationCase, Evaluator
 from conductor_eval.outcomes import get_overall_status
 
 
@@ -76,7 +76,7 @@ def test_successful_evaluation_log_is_minimal(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
 
     evaluator.evaluate(
-        prompts="warm loop",
+        cases=[EvaluationCase("Warm", "warm loop", {})],
         roots=["C"],
         models=[],
         run_name="minimal",
@@ -116,7 +116,7 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
         marker = kwargs["resolved_models"][0][1]
         return [{"provider": "Ollama", "model": marker, "marker": marker}]
 
-    def run_single(task, run_path, tests_to_run, logger, prompt_override=None):
+    def run_single(task, run_path, logger, prompt_override=None):
         task_barrier.wait(timeout=5)
         logger.info("Running task marker=%s", task["marker"])
         return {
@@ -129,7 +129,7 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
                 "attempt_latency": 1.0,
                 "cost": 0.0,
             },
-            "tests": {"overall_pass": True},
+            "tests": {"overall_pass": True, "overall_status": "passed"},
             "error": None,
         }
 
@@ -145,7 +145,7 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
     def run_evaluation():
         try:
             evaluator.evaluate(
-                prompts="warm loop",
+                cases=[EvaluationCase("Warm", "warm loop", {})],
                 roots=["C"],
                 models="none",
                 run_name="same-name",
@@ -214,7 +214,7 @@ def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path)
 
     with pytest.raises(RuntimeError, match="model resolution failed"):
         evaluator.evaluate(
-            prompts="warm loop",
+            cases=[EvaluationCase("Warm", "warm loop", {})],
             roots=["C"],
             models="none",
             run_name="failure",
@@ -261,7 +261,7 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
     )
 
     evaluator.evaluate(
-        prompts="warm loop",
+        cases=[EvaluationCase("Warm", "warm loop", {})],
         roots=["C"],
         models="local",
         run_name="override",
@@ -283,7 +283,6 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
 @pytest.mark.parametrize("batch_size", [None, 2])
 def test_ollama_num_ctx_reaches_core_and_is_recorded(monkeypatch, tmp_path, batch_size):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-    evaluator.SCALES = ["major"]
     contexts = []
 
     def fake_provider_call(**kwargs):
@@ -301,7 +300,7 @@ def test_ollama_num_ctx_reaches_core_and_is_recorded(monkeypatch, tmp_path, batc
     )
 
     summary = evaluator.evaluate(
-        prompts="warm loop",
+        cases=[EvaluationCase("Warm", "warm loop", {}, scales=["major"])],
         roots=["C"],
         models="local",
         run_name="context",
@@ -329,7 +328,7 @@ def test_invalid_ollama_num_ctx_is_rejected_before_the_run(
 
     with pytest.raises(error, match="ollama_num_ctx"):
         evaluator.evaluate(
-            prompts="warm loop",
+            cases=[EvaluationCase("Warm", "warm loop", {})],
             roots=["C"],
             models="local",
             run_name="context",
@@ -401,7 +400,7 @@ def test_save_results_uses_unique_safe_task_directory(tmp_path):
     result = {
         "model": "gpt-test",
         "provider": "OpenAI",
-        "tests": {"overall_pass": True},
+        "tests": {"overall_pass": True, "overall_status": "passed"},
     }
     task = {
         "provider": "OpenAI",
@@ -473,10 +472,9 @@ def test_create_run_directory_fails_for_exact_collision(tmp_path, monkeypatch):
 def test_generate_tasks_uses_distinct_ids_for_normalization_collisions(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     tasks = evaluator._generate_tasks(
-        prompts=["warm/loop", "warm_loop"],
+        cases=[EvaluationCase(name, name, {}) for name in ("warm/loop", "warm_loop")],
         roots=["C"],
         resolved_models=[("OpenAI", "gpt-test")],
-        tests=["scale"],
         test_reasoning=False,
     )
 
@@ -485,13 +483,27 @@ def test_generate_tasks_uses_distinct_ids_for_normalization_collisions(tmp_path)
     assert all(len(task["task_id"].split("-")[-2]) == 16 for task in tasks)
 
 
+def test_task_identity_includes_case_name_and_expectations(tmp_path):
+    evaluator = Evaluator(output_dir=tmp_path)
+
+    def task_id(name, voices):
+        case = EvaluationCase(name, "chords", {"polyphony": {"min_voices": voices}})
+        return evaluator._generate_tasks([case], ["C"], [("Ollama", "local")], False)[
+            0
+        ]["task_id"]
+
+    baseline = task_id("Warm/Loop", 3)
+    assert baseline == task_id("Warm/Loop", 3)
+    assert baseline != task_id("Warm_Loop", 3)
+    assert baseline != task_id("Warm/Loop", 4)
+
+
 def test_generate_tasks_qualifies_repeated_identical_tasks_with_occurrences(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     tasks = evaluator._generate_tasks(
-        prompts=["same prompt"] * 3,
-        roots=["C"],
+        cases=[EvaluationCase("Same", "same prompt", {})],
+        roots=["C"] * 3,
         resolved_models=[("OpenAI", "gpt-test")],
-        tests=["scale"],
         test_reasoning=False,
     )
 
@@ -522,6 +534,88 @@ def test_save_results_uses_compact_task_directory_and_fails_on_collision(tmp_pat
         evaluator._save_results({"task_id": task["task_id"]}, None, [], run_path, task)
 
 
+def test_saved_results_use_each_cases_expectations_for_the_same_prompt(
+    monkeypatch, tmp_path
+):
+    def generate(self, **kwargs):
+        midi = MidiFile(ticks_per_beat=480)
+        track = midi.add_track()
+        track.append(Message("note_on", note=60, velocity=80))
+        track.append(Message("note_off", note=60, time=480))
+        return midi, [], 0.0
+
+    monkeypatch.setattr(EvalEngineAdapter, "generate", generate)
+    evaluator = Evaluator(output_dir=tmp_path)
+    monkeypatch.setattr(
+        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
+    )
+    prompt = "use quarter notes"
+    params = {"duration": {"duration": "eighth"}}
+    summary = evaluator.evaluate(
+        cases=[
+            EvaluationCase(" Key ", prompt, {}),
+            EvaluationCase("Rhythm", prompt, params, scales=["major"]),
+        ],
+        roots=["C"],
+        models="local",
+        run_name="expectations",
+    )
+    run = tmp_path / summary["run_id"]
+    config = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    assert config["schema_version"] == 1
+    assert config["cases"] == [
+        {
+            "name": "Key",
+            "prompt": prompt,
+            "test_params": {},
+            "scales": ["major", "minor"],
+        },
+        {
+            "name": "Rhythm",
+            "prompt": prompt,
+            "test_params": params,
+            "scales": ["major"],
+        },
+    ]
+    saved = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (run / "results").glob("*/test_results.json")
+    ]
+    assert len(saved) == 3
+    assert {
+        (r["case_name"], r["scale"], r["tests"]["overall_status"]) for r in saved
+    } == {
+        ("Key", "major", "passed"),
+        ("Key", "minor", "passed"),
+        ("Rhythm", "major", "failed"),
+    }
+    for result in saved:
+        assert result["schema_version"] == 1
+        if result["case_name"] == "Key":
+            assert "duration" not in result["tests"]
+        else:
+            assert result["test_params"]["duration"] == params["duration"]
+            assert result["tests"]["duration"]["params"] == params["duration"]
+
+
+@pytest.mark.parametrize(("pitch", "expected"), [(60, "ineligible"), (61, "failed")])
+def test_ineligible_check_prevents_pass_but_preserves_known_failure(
+    monkeypatch, tmp_path, pitch, expected
+):
+    evaluator = Evaluator(output_dir=tmp_path)
+    monkeypatch.setitem(
+        evaluator.AVAILABLE_TESTS, "monophony", lambda midi: {"total_notes": 0}
+    )
+    midi = MidiFile()
+    track = midi.add_track()
+    track.append(Message("note_on", note=pitch, velocity=80))
+    track.append(Message("note_off", note=pitch, time=480))
+    results = evaluator.run_tests(midi, "C", "major", {"monophony": {}})
+    assert results["monophony"]["status"] == "ineligible"
+    assert results["overall_status"] == expected
+    assert results["overall_pass"] is False
+
+
 def test_run_tests_routes_polyphony_params_and_updates_overall_pass(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     midi = MidiFile(ticks_per_beat=480)
@@ -535,8 +629,6 @@ def test_run_tests_routes_polyphony_params_and_updates_overall_pass(tmp_path):
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="block chords",
-        tests=["polyphony"],
         test_params={"polyphony": {"min_voices": 3}},
     )
 
@@ -559,8 +651,6 @@ def test_run_tests_injects_root_and_scale_into_chord_progression(tmp_path):
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="one C major chord",
-        tests=["chord_progression"],
         test_params={
             "chord_progression": {
                 "progression": ["I"],
@@ -596,8 +686,6 @@ def test_run_tests_grades_rolled_chord_with_span_checks(tmp_path):
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="a rolled C major chord",
-        tests=["chord_spans", "chord_release", "chord_roll"],
         test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
     )
 
@@ -615,8 +703,6 @@ def test_run_tests_marks_span_checks_ineligible_for_empty_midi(tmp_path):
         midi_data=MidiFile(ticks_per_beat=480),
         root="C",
         scale="major",
-        prompt="a chord progression",
-        tests=["chord_spans", "chord_release", "chord_roll"],
         test_params={"chord_spans": spans, "chord_release": spans, "chord_roll": spans},
     )
 
@@ -626,7 +712,7 @@ def test_run_tests_marks_span_checks_ineligible_for_empty_midi(tmp_path):
     assert results["overall_status"] == "ineligible"
 
 
-def test_run_tests_uses_explicit_duration_before_prompt_detection(tmp_path):
+def test_run_tests_uses_explicit_duration(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     midi = MidiFile(ticks_per_beat=480)
     track = midi.add_track()
@@ -637,45 +723,21 @@ def test_run_tests_uses_explicit_duration_before_prompt_detection(tmp_path):
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="use eighth notes",
-        tests=["duration"],
         test_params={"duration": {"duration": "quarter"}},
     )
 
     assert results["duration"]["incorrect"] == 0
     assert results["duration"]["params"] == {"duration": "quarter"}
-    assert results["duration"]["detected_from_prompt"] is False
 
 
-def test_run_tests_keeps_duration_prompt_detection_as_fallback(tmp_path):
-    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-    midi = MidiFile(ticks_per_beat=480)
-    track = midi.add_track()
-    track.append(Message("note_on", note=60, velocity=80, time=0))
-    track.append(Message("note_off", note=60, velocity=0, time=240))
-
-    results = evaluator.run_tests(
-        midi_data=midi,
-        root="C",
-        scale="major",
-        prompt="use eighth notes",
-        tests=["duration"],
-    )
-
-    assert results["duration"]["incorrect"] == 0
-    assert results["duration"]["params"] == {"duration": "eighth"}
-    assert results["duration"]["detected_from_prompt"] is True
-
-
-def test_run_tests_marks_empty_midi_ineligible_under_default_checks(tmp_path):
+def test_run_tests_marks_empty_midi_ineligible(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
 
     results = evaluator.run_tests(
         midi_data=MidiFile(ticks_per_beat=480),
         root="C",
         scale="major",
-        prompt="use quarter notes",
-        tests=["scale", "duration"],
+        test_params={"duration": {"duration": "quarter"}},
     )
 
     assert results["scale"]["total"] == 0
@@ -686,7 +748,7 @@ def test_run_tests_marks_empty_midi_ineligible_under_default_checks(tmp_path):
     assert results["overall_status"] == "ineligible"
 
 
-def test_run_tests_marks_dangling_note_ineligible_under_default_checks(tmp_path):
+def test_run_tests_marks_dangling_note_ineligible(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     midi = MidiFile(ticks_per_beat=480)
     track = midi.add_track()
@@ -696,8 +758,7 @@ def test_run_tests_marks_dangling_note_ineligible_under_default_checks(tmp_path)
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="use quarter notes",
-        tests=["scale", "duration"],
+        test_params={"duration": {"duration": "quarter"}},
     )
 
     assert results["scale"]["total"] == 0
@@ -718,31 +779,13 @@ def test_run_tests_requires_completed_notes_for_texture_evidence(
         midi_data=MidiFile(ticks_per_beat=480),
         root="C",
         scale="major",
-        prompt="empty texture",
-        tests=[texture_test],
+        test_params={texture_test: {}},
     )
 
     assert results["scale"]["status"] == "ineligible"
     assert results[texture_test]["total_notes"] == 0
     assert results[texture_test]["eligible"] is False
     assert results[texture_test]["status"] == "ineligible"
-    assert results["overall_pass"] is False
-    assert results["overall_status"] == "ineligible"
-
-
-def test_run_tests_marks_skipped_only_selection_ineligible(tmp_path):
-    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-
-    results = evaluator.run_tests(
-        midi_data=MidiFile(ticks_per_beat=480),
-        root="C",
-        scale="major",
-        prompt="melody",
-        tests=["duration"],
-    )
-
-    assert results["scale"]["status"] == "ineligible"
-    assert results["duration"]["status"] == "ineligible"
     assert results["overall_pass"] is False
     assert results["overall_status"] == "ineligible"
 
@@ -758,12 +801,11 @@ def test_run_tests_always_includes_scale_when_callers_omit_it(tmp_path):
         midi_data=midi,
         root="C",
         scale="major",
-        prompt="melody",
-        tests=["duration"],
+        test_params={"monophony": {}},
     )
 
     assert results["scale"]["passed"] is True
-    assert results["duration"]["status"] == "ineligible"
+    assert results["monophony"]["status"] == "passed"
     assert results["overall_pass"] is True
     assert results["overall_status"] == "passed"
 
@@ -773,7 +815,7 @@ def test_run_tests_classifies_checker_exceptions_as_ineligible_check_errors(
 ):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
 
-    def fail_scale_check(*args):
+    def fail_scale_check(*args, **kwargs):
         raise RuntimeError("checker failed")
 
     monkeypatch.setattr(
@@ -786,13 +828,13 @@ def test_run_tests_classifies_checker_exceptions_as_ineligible_check_errors(
         midi_data=MidiFile(ticks_per_beat=480),
         root="C",
         scale="major",
-        prompt="melody",
-        tests=["scale"],
+        test_params={},
     )
 
     assert results["scale"]["ran"] is False
     assert results["scale"]["eligible"] is False
     assert results["scale"]["status"] == "check_error"
+    assert results["scale"]["error"] == "checker failed"
     assert results["overall_pass"] is False
     assert results["overall_status"] == "check_error"
 
@@ -806,7 +848,6 @@ def test_run_tests_classifies_checker_exceptions_as_ineligible_check_errors(
         ({"overall_pass": False, "overall_status": "generation_error"}, False),
         ({"overall_pass": False, "overall_status": "rate_limited"}, False),
         ({"overall_pass": False, "overall_status": "check_error"}, False),
-        ({"overall_pass": False}, True),
     ],
 )
 def test_overall_eligibility_contract_includes_only_valid_verdicts(
@@ -823,15 +864,15 @@ def test_overall_eligibility_contract_includes_only_valid_verdicts(
             "rate_limited",
         ),
         ({"tests": {}, "error": "provider failed"}, "generation_error"),
-        ({"tests": {"overall_pass": True}, "error": None}, "passed"),
-        ({"tests": {"overall_pass": False}, "error": None}, "failed"),
-        ({}, "failed"),
     ],
 )
-def test_get_overall_status_preserves_status_and_supports_legacy_results(
-    result, expected
-):
+def test_get_overall_status_preserves_status(result, expected):
     assert get_overall_status(result) == expected
+
+
+def test_overall_pass_alone_cannot_distinguish_failure_from_ineligibility():
+    with pytest.raises(KeyError, match="overall_status"):
+        get_overall_status({"tests": {"overall_pass": False}})
 
 
 @pytest.mark.parametrize("value", [True, 0, -1, 1.5, "4"])
@@ -843,7 +884,7 @@ def test_evaluate_rejects_invalid_cloud_concurrency_before_output(tmp_path, valu
         ValueError, match="max_cloud_concurrency must be a positive integer"
     ):
         evaluator.evaluate(
-            prompts="melody",
+            cases=[EvaluationCase("Melody", "melody", {})],
             roots=["C"],
             models=[],
             run_name="invalid-concurrency",
@@ -894,7 +935,6 @@ def test_async_batch_caps_each_provider_independently(monkeypatch, tmp_path):
         evaluator._run_async_batch(
             tasks,
             tmp_path,
-            ["scale"],
             logging.Logger("test"),
             max_cloud_concurrency=2,
         )
@@ -967,6 +1007,8 @@ def test_rate_limit_error_is_persisted_as_distinct_outcome(monkeypatch, tmp_path
         "provider": "OpenAI",
         "model": "test-model",
         "full_prompt": "prompt in C major",
+        "case_name": "Example",
+        "test_params": {},
         "original_prompt": "prompt",
         "root": "C",
         "scale": "major",
@@ -978,7 +1020,7 @@ def test_rate_limit_error_is_persisted_as_distinct_outcome(monkeypatch, tmp_path
     run_path = tmp_path / "run"
     run_path.mkdir()
 
-    result = evaluator._run_single(task, run_path, ["scale"])
+    result = evaluator._run_single(task, run_path)
 
     assert result["tests"]["overall_status"] == "rate_limited"
     assert result["tests"]["overall_pass"] is False
@@ -986,33 +1028,21 @@ def test_rate_limit_error_is_persisted_as_distinct_outcome(monkeypatch, tmp_path
 
 def test_generate_tasks_copies_test_params_to_each_task(tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-    test_params = {"polyphony": {"min_voices": 3}}
+    test_params = {"chord_progression": {"progression": ["I"], "beats_per_chord": 1}}
+    case = EvaluationCase("Triad", "block chords", test_params)
+    test_params["chord_progression"]["progression"].append("V")
 
     tasks = evaluator._generate_tasks(
-        prompts=["block chords"],
+        cases=[case],
         roots=["C"],
         resolved_models=[("Ollama", "test-model")],
-        tests=["polyphony"],
         test_reasoning=False,
-        test_params=test_params,
     )
 
     assert len(tasks) == 2
-    assert all(task["test_params"] == test_params for task in tasks)
-
-
-def test_test_params_reject_unselected_test(tmp_path):
-    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-
-    with pytest.raises(ValueError, match="unselected tests: polyphony"):
-        evaluator.run_tests(
-            midi_data=MidiFile(),
-            root="C",
-            scale="major",
-            prompt="melody",
-            tests=["scale"],
-            test_params={"polyphony": {"min_voices": 3}},
-        )
+    tasks[0]["test_params"]["chord_progression"]["progression"].append("IV")
+    assert tasks[1]["test_params"]["chord_progression"]["progression"] == ["I"]
+    assert case.test_params["chord_progression"]["progression"] == ["I"]
 
 
 def test_run_tests_rejects_unknown_checks_before_running_any_check(
@@ -1020,8 +1050,8 @@ def test_run_tests_rejects_unknown_checks_before_running_any_check(
 ):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
 
-    def unexpected_scale_check(*args):
-        raise AssertionError("scale check should not run")
+    def unexpected_scale_check(*args, **kwargs):
+        pytest.fail("scale check should not run")
 
     monkeypatch.setattr(
         evaluator,
@@ -1029,27 +1059,44 @@ def test_run_tests_rejects_unknown_checks_before_running_any_check(
         {**evaluator.AVAILABLE_TESTS, "scale": unexpected_scale_check},
     )
 
-    with pytest.raises(ValueError, match=r"Unknown tests: not_a_check"):
+    with pytest.raises(ValueError, match=r"not_a_check"):
         evaluator.run_tests(
             midi_data=MidiFile(),
             root="C",
             scale="major",
-            prompt="melody",
-            tests=["not_a_check"],
+            test_params={"not_a_check": {}},
         )
 
 
-def test_evaluate_rejects_unknown_checks_before_creating_run_directory(tmp_path):
+@pytest.mark.parametrize("invalid", ["unknown", "duplicate", "missing duration"])
+def test_evaluate_revalidates_cases_before_model_resolution_or_output(
+    monkeypatch, tmp_path, invalid
+):
     output_dir = tmp_path / "evaluations"
     evaluator = Evaluator(output_dir=output_dir)
+    monkeypatch.setattr(
+        evaluator,
+        "_resolve_models",
+        lambda *args, **kwargs: pytest.fail("model resolution"),
+    )
+    case = EvaluationCase("Melody", "melody", {})
+    cases = [case]
+    if invalid == "duplicate":
+        cases.append(EvaluationCase(" melody ", "another prompt", {}))
+        match = "Duplicate"
+    elif invalid == "unknown":
+        case.test_params["typo"] = {}
+        match = "typo"
+    else:
+        case.test_params["duration"] = {}
+        match = "duration"
 
-    with pytest.raises(ValueError, match=r"Unknown tests: typo"):
+    with pytest.raises(ValueError, match=match):
         evaluator.evaluate(
-            prompts="melody",
+            cases=cases,
             roots=["C"],
             models=[],
             run_name="invalid-check",
-            tests=["typo"],
         )
 
     assert not output_dir.exists()
@@ -1065,7 +1112,7 @@ def test_summary_preserves_unknown_costs_and_excludes_failed_latency(tmp_path):
                 "root": "C",
                 "scale": "major",
                 "metrics": {"cost": 0.25, "api_latency": 2.0, "attempt_latency": 2.0},
-                "tests": {"overall_pass": True},
+                "tests": {"overall_pass": True, "overall_status": "passed"},
                 "error": None,
             },
             {
@@ -1136,6 +1183,8 @@ def test_failed_generation_records_attempt_latency_and_contextual_log(
         "provider": "OpenAI",
         "model": "test-model",
         "full_prompt": "sensitive prompt",
+        "case_name": "Example",
+        "test_params": {},
         "original_prompt": "sensitive prompt",
         "root": "C",
         "scale": "major",
@@ -1149,7 +1198,7 @@ def test_failed_generation_records_attempt_latency_and_contextual_log(
     run_path.mkdir()
     logger, handler = evaluator._create_run_logger(run_path, "failure")
     try:
-        result = evaluator._run_single(task, run_path, ["scale"], logger)
+        result = evaluator._run_single(task, run_path, logger)
     finally:
         evaluator._close_run_logger(logger, handler)
 
@@ -1194,6 +1243,8 @@ def test_run_log_excludes_task_success_telemetry(monkeypatch, tmp_path):
         "provider": "OpenAI",
         "model": "test-model",
         "full_prompt": "prompt",
+        "case_name": "Example",
+        "test_params": {},
         "original_prompt": "prompt",
         "root": "C",
         "scale": "major",
@@ -1207,7 +1258,7 @@ def test_run_log_excludes_task_success_telemetry(monkeypatch, tmp_path):
     logger, handler = evaluator._create_run_logger(run_path, "lifecycle")
 
     try:
-        result = evaluator._run_single(task, run_path, ["scale"], logger)
+        result = evaluator._run_single(task, run_path, logger)
     finally:
         evaluator._close_run_logger(logger, handler)
 
@@ -1310,12 +1361,11 @@ def test_eval_engine_adapter_keeps_cost_and_messages_of_a_failed_batch(tmp_path)
 def _run_batch_evaluation(monkeypatch, tmp_path, adapter_class, batch_size=3):
     monkeypatch.setattr(evaluator_module, "EvalEngineAdapter", adapter_class)
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
-    evaluator.SCALES = ["major"]
     monkeypatch.setattr(
         evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
     )
     summary = evaluator.evaluate(
-        prompts="warm loop",
+        cases=[EvaluationCase("Warm", "warm loop", {}, scales=["major"])],
         roots=["C"],
         models="local",
         run_name="batch",
@@ -1372,6 +1422,7 @@ def test_batch_size_scores_each_loop_of_the_batch(monkeypatch, tmp_path):
     assert loops == [{"n": 0}, {"n": 1}, {"n": 2}]
     config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
     assert config["batch_size"] == 3
+    assert all(result["case_name"] == "Warm" for result in results)
 
 
 def test_failed_batch_records_a_failure_for_every_requested_loop(monkeypatch, tmp_path):
@@ -1391,6 +1442,8 @@ def test_failed_batch_records_a_failure_for_every_requested_loop(monkeypatch, tm
     assert [result["batch"]["index"] for result in results] == [0, 1, 2]
     assert all(
         result["tests"]["overall_status"] == "generation_error"
+        and result["schema_version"] == 1
+        and result["case_name"] == "Warm"
         and result["error"] == "Variation batch failed: wrong count"
         and result["metrics"]["cost"] == pytest.approx(0.02)
         for result in results
@@ -1414,7 +1467,7 @@ def test_batch_size_outside_core_limits_is_rejected_before_the_run(
 
     with pytest.raises(ValueError, match="between 2 and 8"):
         evaluator.evaluate(
-            prompts="warm loop",
+            cases=[EvaluationCase("Warm", "warm loop", {})],
             roots=["C"],
             models="local",
             run_name="batch",
