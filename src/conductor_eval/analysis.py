@@ -20,6 +20,8 @@ from conductor_core.music import (
 )
 from dash import Input, Output, dcc, html
 
+from conductor_eval.cases import SCHEMA_VERSION
+from conductor_eval.chord_analysis import CHORD_CHECKS, build_chord_figures, chord_mask
 from conductor_eval.outcomes import get_overall_status
 from conductor_eval.paths import get_evaluations_dir
 
@@ -111,13 +113,6 @@ def _overall_pass_rate_percent(df):
     """Return the eligible overall pass rate as a percentage, defaulting to zero."""
     eligible = _eligible_overall_rows(df)
     return eligible["overall_pass"].mean() * 100 if not eligible.empty else 0.0
-
-
-def _overall_statuses(df):
-    """Return persisted outcome statuses, with a sensible legacy-result fallback."""
-    if "overall_status" in df:
-        return df["overall_status"]
-    return df["overall_pass"].map(lambda passed: "passed" if passed else "failed")
 
 
 def _format_pass_rate_summary(passed, eligible_count, exception_counts):
@@ -464,6 +459,18 @@ def _compact_model_label(model):
     return f"{label[:prefix_length]}…{label[-suffix_length:]}"
 
 
+def _read_versioned_json(path):
+    with path.open(encoding="utf-8") as f:
+        data = json.load(f)
+    version = data.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise ValueError(
+            f"{path}: unsupported or missing schema_version "
+            f"{version!r}, expected {SCHEMA_VERSION}"
+        )
+    return data
+
+
 def load_run(run_path):
     """Load all evaluation data from a run directory into a DataFrame.
 
@@ -478,10 +485,7 @@ def load_run(run_path):
     """
     run_path = Path(run_path)
 
-    # Load config
-    config_path = run_path / "config.json"
-    with config_path.open(encoding="utf-8") as f:
-        config = json.load(f)
+    config = _read_versioned_json(run_path / "config.json")
 
     # Load summary
     summary_path = run_path / "summary.json"
@@ -498,8 +502,7 @@ def load_run(run_path):
         return pd.DataFrame(), config, summary
 
     for tr_path in results_dir.rglob("test_results.json"):
-        with tr_path.open(encoding="utf-8") as f:
-            result = json.load(f)
+        result = _read_versioned_json(tr_path)
 
         # Result metadata is authoritative; task directory names have no semantics.
         cfg = result.get("config", {})
@@ -522,6 +525,10 @@ def load_run(run_path):
         overall_status = get_overall_status(result)
 
         row = {
+            "case_name": result["case_name"],
+            "test_params": result["test_params"],
+            "selected_tests": list(dict.fromkeys(["scale", *result["test_params"]])),
+            "check_results": tests,
             "task_id": result.get("task_id", ""),
             "model": result.get("model", "unknown"),
             "provider": result.get("provider", "unknown"),
@@ -545,7 +552,7 @@ def load_run(run_path):
             ),
             # Overall
             "overall_pass": (
-                tests.get("overall_pass", False)
+                overall_status == "passed"
                 if overall_status in {"passed", "failed"}
                 else None
             ),
@@ -636,6 +643,8 @@ def load_run(run_path):
                 if not span.get("passed", False)
             ],
         }
+        for check in CHORD_CHECKS:
+            row[f"{check}_eligible"] = tests.get(check, {}).get("eligible", False)
         rows.append(row)
 
     df = pd.DataFrame(rows)
@@ -802,7 +811,7 @@ def select_run_interactive(base_dir=None):
             print("Invalid input. Please enter a number.")
 
 
-def apply_filters(df, models, roots, scales, variations):
+def apply_filters(df, models, roots, scales, variations, cases=None):
     """Apply global filter selections to the DataFrame.
 
     Args:
@@ -811,6 +820,7 @@ def apply_filters(df, models, roots, scales, variations):
         roots (list): Selected root notes.
         scales (list): Selected scale types.
         variations (list): Selected variation types.
+        cases (list): Selected case names.
 
     Returns:
         pd.DataFrame: Filtered DataFrame.
@@ -824,6 +834,8 @@ def apply_filters(df, models, roots, scales, variations):
         filtered = filtered[filtered["scale"].isin(scales)]
     if variations:
         filtered = filtered[filtered["variation"].isin(variations)]
+    if cases:
+        filtered = filtered[filtered["case_name"].isin(cases)]
     return filtered
 
 
@@ -1022,28 +1034,25 @@ def build_texture_performance_by_model(df):
 
 
 def build_chord_performance_by_model(df):
-    """Build pass rates for every chord check that ran."""
+    """Each check uses its own eligible loops as the denominator."""
     title = "Chord Performance by Model"
-    checks = (
-        ("chord_progression", "Chord Progression"),
-        ("harmonic_rhythm", "Harmonic Rhythm"),
-        ("chord_event_positions", "Event Positions"),
-        ("chord_spans", "Chord Spans"),
-        ("chord_release", "Chord Release"),
-        ("chord_roll", "Chord Roll"),
-    )
-    if not any(df[f"{check}_ran"].any() for check, _ in checks):
-        return _empty_performance_figure(title, "No chord checks ran")
-
     fig = go.Figure()
-    for check, label in checks:
+    for check, label in CHORD_CHECKS.items():
         _add_check_pass_rate_trace(
-            fig,
-            df[df[f"{check}_ran"]],
-            f"{check}_pass",
-            label,
+            fig, df[df[f"{check}_eligible"]], f"{check}_pass", label
         )
+    if not fig.data:
+        return _empty_performance_figure(title, "No eligible chord checks")
     return _finish_check_pass_rate_figure(fig, title)
+
+
+def _chord_figures(df):
+    figures = build_chord_figures(df)
+    if figures:
+        figures["chord_performance"] = build_chord_performance_by_model(
+            df[chord_mask(df)]
+        )
+    return figures
 
 
 def build_model_root_heatmap(df):
@@ -2439,102 +2448,56 @@ def make_metric_card(title, value, subtitle="", color="#5dade2"):
 
 
 def build_filter_bar(df):
-    """Build the global filter controls row.
-
-    Args:
-        df (pd.DataFrame): Full results DataFrame.
-
-    Returns:
-        dbc.Row: Row of filter dropdowns.
-    """
-    models = _sort_model_names(df["model"].unique()) if not df.empty else []
-    roots = sorted(df["root"].unique()) if not df.empty else []
-    scales = sorted(df["scale"].unique()) if not df.empty else []
-    variations = sorted(df["variation"].unique()) if not df.empty else []
-
-    return dbc.Row(
-        [
+    """Build the global controls used by every tab."""
+    controls = []
+    for name, label, column, width in (
+        ("models", "Models", "model", 3),
+        ("roots", "Root Notes", "root", 2),
+        ("scales", "Scale Type", "scale", 2),
+        ("variations", "Variation", "variation", 2),
+        ("cases", "Case", "case_name", 2),
+    ):
+        values = df[column].unique() if not df.empty else []
+        values = _sort_model_names(values) if column == "model" else sorted(values)
+        controls.append(
             dbc.Col(
                 [
                     html.Label(
-                        "Models", style={"color": PLOTLY_TEXT, "fontSize": "0.8rem"}
+                        label, style={"color": PLOTLY_TEXT, "fontSize": "0.8rem"}
                     ),
                     dcc.Dropdown(
-                        id="filter-models",
-                        options=[{"label": m, "value": m} for m in models],
-                        value=models,
-                        multi=True,
-                        style={"backgroundColor": PLOTLY_CARD_BG, "color": "#000"},
-                    ),
-                ],
-                md=4,
-            ),
-            dbc.Col(
-                [
-                    html.Label(
-                        "Root Notes", style={"color": PLOTLY_TEXT, "fontSize": "0.8rem"}
-                    ),
-                    dcc.Dropdown(
-                        id="filter-roots",
-                        options=[{"label": r, "value": r} for r in roots],
-                        value=roots,
-                        multi=True,
-                        style={"backgroundColor": PLOTLY_CARD_BG, "color": "#000"},
-                    ),
-                ],
-                md=2,
-            ),
-            dbc.Col(
-                [
-                    html.Label(
-                        "Scale Type", style={"color": PLOTLY_TEXT, "fontSize": "0.8rem"}
-                    ),
-                    dcc.Dropdown(
-                        id="filter-scales",
-                        options=[{"label": s.title(), "value": s} for s in scales],
-                        value=scales,
-                        multi=True,
-                        style={"backgroundColor": PLOTLY_CARD_BG, "color": "#000"},
-                    ),
-                ],
-                md=2,
-            ),
-            dbc.Col(
-                [
-                    html.Label(
-                        "Variation", style={"color": PLOTLY_TEXT, "fontSize": "0.8rem"}
-                    ),
-                    dcc.Dropdown(
-                        id="filter-variations",
+                        id=f"filter-{name}",
                         options=[
-                            {"label": v.replace("_", " ").title(), "value": v}
-                            for v in variations
+                            {
+                                "label": v.replace("_", " ").title()
+                                if column in {"variation", "scale"}
+                                else v,
+                                "value": v,
+                            }
+                            for v in values
                         ],
-                        value=variations,
+                        value=values,
                         multi=True,
                         style={"backgroundColor": PLOTLY_CARD_BG, "color": "#000"},
                     ),
                 ],
-                md=3,
+                md=width,
+            )
+        )
+    controls.append(
+        dbc.Col(
+            dbc.Button(
+                "Export Full Run",
+                id="export-btn",
+                color="secondary",
+                size="sm",
+                className="w-100",
             ),
-            dbc.Col(
-                [
-                    html.Label("\u00a0", style={"fontSize": "0.8rem"}),
-                    html.Div(
-                        dbc.Button(
-                            "Export Dashboard",
-                            id="export-btn",
-                            color="secondary",
-                            size="sm",
-                            className="w-100",
-                        ),
-                    ),
-                ],
-                md=1,
-            ),
-        ],
-        className="mb-3 g-2",
+            md=1,
+            className="align-self-end",
+        )
     )
+    return dbc.Row(controls, className="mb-3 g-2")
 
 
 def create_app(run_path):
@@ -2558,6 +2521,7 @@ def create_app(run_path):
     timestamp = config.get("timestamp", "")
     totals = summary.get("totals", {})
     has_reasoning = config.get("test_reasoning", False)
+    has_chords = chord_mask(df).any()
 
     app = dash.Dash(
         __name__,
@@ -2592,6 +2556,15 @@ def create_app(run_path):
             ],
         ),
     ]
+
+    if has_chords:
+        tab_list.append(
+            dbc.Tab(
+                label="Chord Analysis",
+                tab_id="tab-chords",
+                children=[html.Div(id="tab-chords-content", className="mt-3")],
+            )
+        )
 
     tab_list.extend(
         [
@@ -2638,10 +2611,6 @@ def create_app(run_path):
 
     app.layout = dbc.Container(
         [
-            # Hidden store for the full data
-            dcc.Store(
-                id="run-data", data=df.to_json(date_format="iso", orient="split")
-            ),
             # Header
             dbc.Row(
                 [
@@ -2652,10 +2621,10 @@ def create_app(run_path):
                                 style={"color": PLOTLY_TEXT, "fontWeight": "bold"},
                             ),
                             html.P(
-                                f"Run: {timestamp}  |  {len(df)} total generations  |  "
-                                f"{len(df['model'].unique())} models  |  "
-                                f"{len(df['root'].unique())} roots  |  "
-                                f"{len(df['original_prompt'].unique())} prompts",
+                                f"Run: {timestamp}  |  Generations: {len(df)}  |  "
+                                f"Models: {df['model'].nunique()}  |  "
+                                f"Roots: {df['root'].nunique()}  |  "
+                                f"Cases: {df['case_name'].nunique()}",
                                 style={"color": "#999"},
                             ),
                         ]
@@ -2676,17 +2645,33 @@ def create_app(run_path):
 
     # ── Callbacks ──
 
+    filter_inputs = [
+        Input(f"filter-{name}", "value")
+        for name in ("models", "roots", "scales", "variations", "cases")
+    ]
+
+    if has_chords:
+
+        @app.callback(Output("tab-chords-content", "children"), filter_inputs)
+        def update_chords(models, roots, scales, variations, cases):
+            filtered = apply_filters(df, models, roots, scales, variations, cases)
+            figures = _chord_figures(filtered)
+            if not figures:
+                return html.P(
+                    "No chord cases match current filters.",
+                    style={"color": PLOTLY_TEXT},
+                )
+            return dbc.Row(
+                [dbc.Col(dcc.Graph(figure=fig), width=12) for fig in figures.values()],
+                className="g-3",
+            )
+
     @app.callback(
         Output("tab-overview-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_overview(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_overview(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -2695,7 +2680,7 @@ def create_app(run_path):
         total = len(filtered)
         eligible = _eligible_overall_rows(filtered)
         passed = int(eligible["overall_pass"].sum())
-        statuses = _overall_statuses(filtered)
+        statuses = filtered["overall_status"]
         ineligible = int((statuses == "ineligible").sum())
         failed_gen = int((statuses == "generation_error").sum())
         rate_limited = int((statuses == "rate_limited").sum())
@@ -2793,15 +2778,10 @@ def create_app(run_path):
 
     @app.callback(
         Output("tab-model-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_model(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_model(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -2824,22 +2804,8 @@ def create_app(run_path):
                     ],
                     className="mb-3",
                 ),
-                html.H4("Texture and Chord Performance", style={"color": PLOTLY_TEXT}),
-                dbc.Row(
-                    [
-                        dbc.Col(
-                            dcc.Graph(
-                                figure=build_texture_performance_by_model(filtered)
-                            ),
-                            md=6,
-                        ),
-                        dbc.Col(
-                            dcc.Graph(
-                                figure=build_chord_performance_by_model(filtered)
-                            ),
-                            md=6,
-                        ),
-                    ],
+                dcc.Graph(
+                    figure=build_texture_performance_by_model(filtered),
                     className="mb-3",
                 ),
                 dbc.Row(
@@ -2854,15 +2820,10 @@ def create_app(run_path):
 
     @app.callback(
         Output("tab-root-scale-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_root_scale(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_root_scale(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -2891,15 +2852,10 @@ def create_app(run_path):
 
     @app.callback(
         Output("tab-latency-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_latency(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_latency(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -2925,15 +2881,10 @@ def create_app(run_path):
 
     @app.callback(
         Output("tab-cost-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_cost(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_cost(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -2955,15 +2906,10 @@ def create_app(run_path):
 
         @app.callback(
             Output("tab-reasoning-content", "children"),
-            [
-                Input("filter-models", "value"),
-                Input("filter-roots", "value"),
-                Input("filter-scales", "value"),
-                Input("filter-variations", "value"),
-            ],
+            filter_inputs,
         )
-        def update_reasoning(models, roots, scales, variations):
-            filtered = apply_filters(df, models, roots, scales, variations)
+        def update_reasoning(models, roots, scales, variations, cases):
+            filtered = apply_filters(df, models, roots, scales, variations, cases)
             if filtered.empty:
                 return html.P(
                     "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -3081,15 +3027,10 @@ def create_app(run_path):
 
     @app.callback(
         Output("tab-errors-content", "children"),
-        [
-            Input("filter-models", "value"),
-            Input("filter-roots", "value"),
-            Input("filter-scales", "value"),
-            Input("filter-variations", "value"),
-        ],
+        filter_inputs,
     )
-    def update_errors(models, roots, scales, variations):
-        filtered = apply_filters(df, models, roots, scales, variations)
+    def update_errors(models, roots, scales, variations, cases):
+        filtered = apply_filters(df, models, roots, scales, variations, cases)
         if filtered.empty:
             return html.P(
                 "No data matches current filters.", style={"color": PLOTLY_TEXT}
@@ -3151,7 +3092,7 @@ def create_app(run_path):
             "pass_rate_by_model": build_pass_rate_by_model(df),
             "duration_adherence": build_duration_adherence_by_model(df),
             "texture_performance": build_texture_performance_by_model(df),
-            "chord_performance": build_chord_performance_by_model(df),
+            **_chord_figures(df),
             "model_root_heatmap": build_model_root_heatmap(df),
             "major_vs_minor": build_major_vs_minor_by_model(df),
             "root_pass_rate": build_root_pass_rate(df),
@@ -3210,7 +3151,7 @@ def _build_combined_html(figures, run_name, timestamp, totals, df):
     total = len(df)
     eligible = _eligible_overall_rows(df)
     passed = int(eligible["overall_pass"].sum())
-    statuses = _overall_statuses(df)
+    statuses = df["overall_status"]
     validation_failed = int((statuses == "failed").sum())
     ineligible = int((statuses == "ineligible").sum())
     generation_errors = int((statuses == "generation_error").sum())

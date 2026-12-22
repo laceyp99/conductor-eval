@@ -2,6 +2,7 @@ import json
 from html import unescape
 
 import pandas as pd
+import pytest
 
 from conductor_eval.analysis import (
     _build_combined_html,
@@ -25,6 +26,7 @@ from conductor_eval.analysis import (
     build_texture_performance_by_model,
     compute_scatter_label_layout,
     compute_text_positions,
+    create_app,
     load_run,
 )
 
@@ -169,7 +171,16 @@ def test_overall_pass_rate_percent_defaults_to_zero_for_all_ineligible_results()
 def test_combined_html_escapes_run_metadata_and_preserves_unicode():
     run_name = "Résumé <script>alert(\"run\" & 'name')</script>"
     timestamp = '2026-07-19 </p><script>alert("timestamp")</script>'
-    df = pd.DataFrame([{"model": "model", "overall_pass": True, "cost": 0.0}])
+    df = pd.DataFrame(
+        [
+            {
+                "model": "model",
+                "overall_pass": True,
+                "overall_status": "passed",
+                "cost": 0.0,
+            }
+        ]
+    )
 
     combined_html = _build_combined_html({}, run_name, timestamp, {}, df)
 
@@ -185,8 +196,18 @@ def test_combined_html_escapes_run_metadata_and_preserves_unicode():
 def test_combined_html_reports_known_cost_count():
     df = pd.DataFrame(
         [
-            {"model": "reported", "overall_pass": True, "cost": 0.5},
-            {"model": "unknown", "overall_pass": False, "cost": None},
+            {
+                "model": "reported",
+                "overall_pass": True,
+                "overall_status": "passed",
+                "cost": 0.5,
+            },
+            {
+                "model": "unknown",
+                "overall_pass": False,
+                "overall_status": "failed",
+                "cost": None,
+            },
         ]
     )
 
@@ -201,13 +222,35 @@ def _write_run(tmp_path, tests):
     run_path = tmp_path / "run"
     result_path = run_path / "results" / "task-baseline-0123456789abcdef-1"
     result_path.mkdir(parents=True)
+    params = {
+        key: value.get("params", {})
+        for key, value in tests.items()
+        if isinstance(value, dict)
+    }
     (run_path / "config.json").write_text(
-        json.dumps({"run_name": "analysis-test", "test_reasoning": False}),
+        json.dumps(
+            {
+                "schema_version": 1,
+                "run_name": "analysis-test",
+                "test_reasoning": False,
+                "cases": [
+                    {
+                        "name": "Baseline",
+                        "prompt": "prompt",
+                        "scales": ["major"],
+                        "test_params": params,
+                    }
+                ],
+            }
+        ),
         encoding="utf-8",
     )
     (result_path / "test_results.json").write_text(
         json.dumps(
             {
+                "schema_version": 1,
+                "case_name": "Baseline",
+                "test_params": params,
                 "task_id": "task-baseline-0123456789abcdef-1",
                 "model": "model",
                 "provider": "OpenAI",
@@ -217,12 +260,128 @@ def _write_run(tmp_path, tests):
                 "scale": "major",
                 "config": {"variation_name": "standard"},
                 "metrics": {},
-                "tests": {"overall_pass": False, **tests},
+                "tests": {"overall_status": "failed", "overall_pass": False, **tests},
             }
         ),
         encoding="utf-8",
     )
     return run_path
+
+
+@pytest.mark.parametrize("filename", ["config.json", "test_results.json"])
+@pytest.mark.parametrize("version", [None, 2, True])
+def test_load_run_rejects_missing_or_unsupported_schema(tmp_path, filename, version):
+    path = _write_run(tmp_path, {})
+    target = next(path.rglob(filename))
+    data = json.loads(target.read_text(encoding="utf-8"))
+    if version is None:
+        del data["schema_version"]
+    else:
+        data["schema_version"] = version
+    target.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{filename}.*schema_version.*expected 1"):
+        load_run(path)
+
+
+def test_dashboard_omits_chord_tab_without_chord_checks(tmp_path):
+    path = _write_run(
+        tmp_path, {"polyphony": {"ran": True, "eligible": True, "passed": False}}
+    )
+    app = create_app(path)
+    assert "tab-chords" not in [tab.tab_id for tab in app.layout["tabs"].children]
+    assert "tab-chords-content.children" not in app.callback_map
+
+
+def test_global_case_filter_leaves_full_run_exports_intact(tmp_path):
+    path = _write_run(
+        tmp_path,
+        {
+            "scale": {"ran": True, "eligible": True, "passed": True},
+            "chord_roll": {"ran": True, "eligible": True, "passed": False},
+            "chord_progression": {
+                "ran": True,
+                "eligible": True,
+                "passed": False,
+                "params": {"progression": ["I"]},
+                "bars": [
+                    {
+                        "bar": 1,
+                        "numeral": "I",
+                        "passed": False,
+                        "missing_pitch_classes": [4],
+                        "extra_pitch_classes": [],
+                    }
+                ],
+            },
+        },
+    )
+    config_path = path / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["cases"].append(
+        {
+            "name": "Scale only",
+            "prompt": "prompt",
+            "scales": ["major"],
+            "test_params": {},
+        }
+    )
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    result = json.loads(
+        next(path.rglob("test_results.json")).read_text(encoding="utf-8")
+    )
+    result.update(
+        task_id="other",
+        model="other-model",
+        case_name="Scale only",
+        test_params={},
+        tests={
+            "overall_status": "passed",
+            "overall_pass": True,
+            "scale": result["tests"]["scale"],
+        },
+    )
+    other = path / "results" / "other"
+    other.mkdir()
+    (other / "test_results.json").write_text(json.dumps(result), encoding="utf-8")
+
+    app = create_app(path)
+
+    def callback(output):
+        return app.callback_map[output + ".children"]["callback"].__wrapped__
+
+    chord_tab = callback("tab-chords-content")([], [], [], [], ["Baseline"])
+    assert chord_tab.children[0].children.figure.data[0].name == "model"
+    selected = ([], [], [], [], ["Scale only"])
+    assert (
+        callback("tab-chords-content")(*selected).children
+        == "No chord cases match current filters."
+    )
+    content = callback("tab-model-content")(*selected)
+    assert list(content.children[0].children[1].children.figure.data[0].x) == [
+        "other-model"
+    ]
+
+    callback("export-status")(1)
+    export = path / "analysis"
+    report = (export / "dashboard.html").read_text(encoding="utf-8")
+    assert "other-model" in report
+    assert "Baseline" in report
+    for name in (
+        "chord_strict_pass_rate",
+        "chord_accuracy",
+        "chord_strict_by_case",
+        "chord_accuracy_by_case",
+        "chord_by_position",
+        "chord_by_numeral",
+        "chord_tones",
+        "chord_failures",
+        "chord_performance",
+    ):
+        assert f"chart-{name}" in report
+        assert (export / f"{name}.html").is_file()
+    assert "Baseline" in (export / "chord_strict_by_case.html").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_load_run_flattens_new_check_results(tmp_path):
@@ -318,12 +477,15 @@ def test_load_run_uses_persisted_metadata_with_arbitrary_task_directory_names(tm
     (result_path / "test_results.json").write_text(
         json.dumps(
             {
+                "schema_version": 1,
+                "case_name": "Baseline",
+                "test_params": {},
                 "task_id": "task-readable-0123456789abcdef-1",
                 "model": "new-model",
                 "provider": "OpenAI",
                 "config": {"variation_name": "high"},
                 "metrics": {},
-                "tests": {"overall_pass": True},
+                "tests": {"overall_status": "passed", "overall_pass": True},
             }
         ),
         encoding="utf-8",
@@ -344,11 +506,14 @@ def test_load_run_does_not_infer_variation_from_task_directory_name(tmp_path):
     (result_path / "test_results.json").write_text(
         json.dumps(
             {
+                "schema_version": 1,
+                "case_name": "Baseline",
+                "test_params": {},
                 "model": "missing-variation",
                 "provider": "OpenAI",
                 "config": {},
                 "metrics": {},
-                "tests": {"overall_pass": True},
+                "tests": {"overall_status": "passed", "overall_pass": True},
             }
         ),
         encoding="utf-8",
@@ -529,31 +694,12 @@ def test_texture_performance_uses_each_checks_eligible_rows():
     assert list(fig.data[1].y) == [0.0]
 
 
-def test_chord_performance_has_empty_state_when_no_chord_checks_ran():
-    df = pd.DataFrame(
-        [
-            {
-                "model": "alpha",
-                "chord_progression_ran": False,
-                "chord_progression_pass": False,
-                "harmonic_rhythm_ran": False,
-                "harmonic_rhythm_pass": False,
-                "chord_event_positions_ran": False,
-                "chord_event_positions_pass": False,
-                "chord_spans_ran": False,
-                "chord_spans_pass": False,
-                "chord_release_ran": False,
-                "chord_release_pass": False,
-                "chord_roll_ran": False,
-                "chord_roll_pass": False,
-            }
-        ]
-    )
-
+def test_chord_performance_excludes_ineligible_checks(tmp_path):
+    path = _write_run(tmp_path, {"chord_roll": {"ran": True, "eligible": False}})
+    df, _, _ = load_run(path)
     fig = build_chord_performance_by_model(df)
-
     assert not fig.data
-    assert fig.layout.annotations[0].text == "No chord checks ran"
+    assert fig.layout.annotations[0].text == "No eligible chord checks"
 
 
 def test_rate_charts_share_passed_and_generation_count_context():
