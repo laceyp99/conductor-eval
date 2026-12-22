@@ -98,6 +98,7 @@ class EvalEngineAdapter:
         temperature: float,
         use_thinking: bool,
         effort: str | None,
+        ollama_num_ctx: int | None = None,
     ) -> tuple[MidiFile, list[dict], float | None]:
         core_result = self.engine.generate(
             GenerationRequest(
@@ -110,6 +111,7 @@ class EvalEngineAdapter:
                 use_thinking=use_thinking,
                 effort=effort or "low",
                 render_audio=False,
+                ollama_num_ctx=ollama_num_ctx,
             )
         )
         return MidiFile(core_result.midi_path), core_result.messages, core_result.cost
@@ -126,6 +128,7 @@ class EvalEngineAdapter:
         temperature: float,
         use_thinking: bool,
         effort: str | None,
+        ollama_num_ctx: int | None = None,
     ) -> tuple[list[tuple[MidiFile, Loop]], list[dict], float | None]:
         """Generate one Core variation batch.
 
@@ -145,6 +148,7 @@ class EvalEngineAdapter:
                 use_thinking=use_thinking,
                 effort=effort or "low",
                 render_audio=False,
+                ollama_num_ctx=ollama_num_ctx,
             )
         )
         if batch.status != "complete":
@@ -318,6 +322,7 @@ class Evaluator:
         max_cloud_concurrency: int = MAX_CLOUD_CONCURRENCY,
         prompt_override: str | None = None,
         batch_size: int | None = None,
+        ollama_num_ctx: int | None = None,
     ) -> dict:
         """
         Run evaluation across all specified combinations.
@@ -338,13 +343,18 @@ class Evaluator:
                 default variation prompt when batch_size is set.
             batch_size: When set (2 to 8), each task asks Core for one variation
                 batch of this many loops and scores every loop as its own result.
+            ollama_num_ctx: Context window, in tokens, that Core requests for
+                Ollama models. When None, Ollama uses its own default (4096
+                unless the server sets another), which can cut off variation
+                batches. Cloud models ignore it.
 
         Returns:
             dict: Summary of evaluation results.
 
         Raises:
-            ValueError: If run_name is not provided, prompt_override is blank, or
-                batch_size is outside 2 to 8.
+            ValueError: If run_name is not provided, prompt_override is blank,
+                batch_size is outside 2 to 8, or ollama_num_ctx is not a
+                positive integer.
             TypeError: If batch_size is not an integer.
         """
         if tests is None:
@@ -365,6 +375,13 @@ class Evaluator:
             raise ValueError("prompt_override must be None or a non-empty string")
         if batch_size is not None:
             validate_variation_count(batch_size)
+        # Checked here so a bad value fails before the run, not on every task.
+        if ollama_num_ctx is not None and (
+            isinstance(ollama_num_ctx, bool)
+            or not isinstance(ollama_num_ctx, int)
+            or ollama_num_ctx <= 0
+        ):
+            raise ValueError("ollama_num_ctx must be None or a positive integer")
 
         tests = self._with_required_scale_test(tests)
         test_params = self._validate_test_params(tests, test_params)
@@ -395,6 +412,7 @@ class Evaluator:
                 "temperature": self.temperature,
                 "max_cloud_concurrency": max_cloud_concurrency,
                 "batch_size": batch_size,
+                "ollama_num_ctx": ollama_num_ctx,
                 "prompt_override_used": prompt_override is not None,
                 "prompt_override_sha256": (
                     hashlib.sha256(prompt_override.encode("utf-8")).hexdigest()[:12]
@@ -419,9 +437,10 @@ class Evaluator:
                 test_reasoning=test_reasoning,
                 test_params=test_params,
             )
-            if batch_size is not None:
-                for task in tasks:
+            for task in tasks:
+                if batch_size is not None:
                     task["batch_size"] = batch_size
+                task["ollama_num_ctx"] = ollama_num_ctx
             logger.info(
                 "Starting evaluation '%s' with %d total tasks", run_name, len(tasks)
             )
@@ -1300,6 +1319,7 @@ class Evaluator:
                 temperature=self.temperature,
                 use_thinking=task["use_thinking"],
                 effort=task["effort"],
+                ollama_num_ctx=task.get("ollama_num_ctx"),
             )
             time_elapsed = time.perf_counter() - start_time
 
@@ -1367,6 +1387,7 @@ class Evaluator:
                 temperature=self.temperature,
                 use_thinking=task["use_thinking"],
                 effort=task["effort"],
+                ollama_num_ctx=task.get("ollama_num_ctx"),
             )
         except Exception as e:
             self._log_task_failure(logger, task, e)

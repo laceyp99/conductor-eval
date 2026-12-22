@@ -280,6 +280,59 @@ def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, pro
     assert (run_path / "prompt_override.txt").read_bytes() == override.encode("utf-8")
 
 
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_ollama_num_ctx_reaches_core_and_is_recorded(monkeypatch, tmp_path, batch_size):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    evaluator.SCALES = ["major"]
+    contexts = []
+
+    def fake_provider_call(**kwargs):
+        contexts.append(kwargs["ollama_num_ctx"])
+        raise RuntimeError("stop before any provider call")
+
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_midi", fake_provider_call
+    )
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_variations", fake_provider_call
+    )
+    monkeypatch.setattr(
+        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "local")]
+    )
+
+    summary = evaluator.evaluate(
+        prompts="warm loop",
+        roots=["C"],
+        models="local",
+        run_name="context",
+        batch_size=batch_size,
+        ollama_num_ctx=16384,
+    )
+
+    assert contexts == [16384]
+    config = json.loads(
+        (tmp_path / "evaluations" / summary["run_id"] / "config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config["ollama_num_ctx"] == 16384
+
+
+@pytest.mark.parametrize("ollama_num_ctx", [0, -4096, True, "16384"])
+def test_invalid_ollama_num_ctx_is_rejected_before_the_run(tmp_path, ollama_num_ctx):
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+
+    with pytest.raises(ValueError, match="ollama_num_ctx"):
+        evaluator.evaluate(
+            prompts="warm loop",
+            roots=["C"],
+            models="local",
+            run_name="context",
+            ollama_num_ctx=ollama_num_ctx,
+        )
+    assert not (tmp_path / "evaluations").exists()
+
+
 class RecordingEngine:
     def __init__(self, result):
         self.result = result

@@ -215,6 +215,32 @@ results = evaluator.evaluate(
   `attempt_latency` and cost, so run totals count each batch once.
 - `config.json` records `batch_size` (`null` for single loops).
 
+### Setting the Ollama Context Window
+
+Pass `ollama_num_ctx` to set the context window, in tokens, that Core requests
+for every Ollama model in the run. Left unset (`None`), Ollama uses its own
+default, 4096 tokens unless the server is configured otherwise. A variation
+batch's system prompt and loops share that window, so a batch of 4 often runs
+out of it, and the batch then fails as a `generation_error`.
+
+```python
+results = evaluator.evaluate(
+    prompts="a i-VI-III-VII progression of held piano chords",
+    roots=["A"],
+    models="ollama",
+    run_name="variation_batch",
+    batch_size=8,
+    ollama_num_ctx=16384,
+)
+```
+
+16384 fits a batch of 8 with room for a model that indents its JSON. On a
+12 GB GPU, qwen3.5:4b, gemma4:e4b and nemotron-3.5-bolt:e4b stay fully on the
+GPU at that size. A larger window uses more VRAM, and once a model no longer
+fits, Ollama runs part of it on the CPU, which is much slower. Cloud models
+ignore the setting. `config.json` records `ollama_num_ctx` (`null` when unset),
+because the window can change which batches complete.
+
 ## Output Structure
 
 Each evaluation run creates a timestamped, unique directory beneath Eval's data
@@ -297,6 +323,7 @@ Stores the full configuration used for the run:
     "test_reasoning": false,
     "temperature": 0.0,
     "batch_size": null,
+    "ollama_num_ctx": null,
     "prompt_override_used": false,
     "prompt_override_sha256": null
 }
