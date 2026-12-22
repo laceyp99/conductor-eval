@@ -318,11 +318,16 @@ def test_ollama_num_ctx_reaches_core_and_is_recorded(monkeypatch, tmp_path, batc
     assert config["ollama_num_ctx"] == 16384
 
 
-@pytest.mark.parametrize("ollama_num_ctx", [0, -4096, True, "16384"])
-def test_invalid_ollama_num_ctx_is_rejected_before_the_run(tmp_path, ollama_num_ctx):
+@pytest.mark.parametrize(
+    ("ollama_num_ctx", "error"),
+    [(0, ValueError), (-4096, ValueError), (True, TypeError), ("16384", TypeError)],
+)
+def test_invalid_ollama_num_ctx_is_rejected_before_the_run(
+    tmp_path, ollama_num_ctx, error
+):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
 
-    with pytest.raises(ValueError, match="ollama_num_ctx"):
+    with pytest.raises(error, match="ollama_num_ctx"):
         evaluator.evaluate(
             prompts="warm loop",
             roots=["C"],

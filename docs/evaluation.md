@@ -218,8 +218,9 @@ results = evaluator.evaluate(
 ### Setting the Ollama Context Window
 
 Pass `ollama_num_ctx` to set the context window, in tokens, that Core requests
-for every Ollama model in the run. Left unset (`None`), Ollama uses its own
-default, 4096 tokens unless the server is configured otherwise. A variation
+for every Ollama model in the run. Left unset (`None`), Ollama picks the
+window itself from the server's settings, the model and the GPU; it was 4096
+tokens on a 12 GB GPU. A variation
 batch's system prompt and loops share that window, so a batch of 4 often runs
 out of it, and the batch then fails as a `generation_error`.
 

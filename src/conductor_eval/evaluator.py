@@ -344,18 +344,18 @@ class Evaluator:
             batch_size: When set (2 to 8), each task asks Core for one variation
                 batch of this many loops and scores every loop as its own result.
             ollama_num_ctx: Context window, in tokens, that Core requests for
-                Ollama models. When None, Ollama uses its own default (4096
-                unless the server sets another), which can cut off variation
-                batches. Cloud models ignore it.
+                Ollama models. When None, Ollama picks the window itself (4096
+                on a 12 GB GPU), which can cut off variation batches. Cloud
+                models ignore it.
 
         Returns:
             dict: Summary of evaluation results.
 
         Raises:
             ValueError: If run_name is not provided, prompt_override is blank,
-                batch_size is outside 2 to 8, or ollama_num_ctx is not a
-                positive integer.
-            TypeError: If batch_size is not an integer.
+                batch_size is outside 2 to 8, or ollama_num_ctx is zero or
+                negative.
+            TypeError: If batch_size or ollama_num_ctx is not an integer.
         """
         if tests is None:
             tests = ["scale", "duration"]
@@ -375,13 +375,13 @@ class Evaluator:
             raise ValueError("prompt_override must be None or a non-empty string")
         if batch_size is not None:
             validate_variation_count(batch_size)
-        # Checked here so a bad value fails before the run, not on every task.
-        if ollama_num_ctx is not None and (
-            isinstance(ollama_num_ctx, bool)
-            or not isinstance(ollama_num_ctx, int)
-            or ollama_num_ctx <= 0
-        ):
-            raise ValueError("ollama_num_ctx must be None or a positive integer")
+        # Checked here, matching Core's errors, so a bad value fails before the
+        # run instead of on every task.
+        if ollama_num_ctx is not None:
+            if isinstance(ollama_num_ctx, bool) or not isinstance(ollama_num_ctx, int):
+                raise TypeError("ollama_num_ctx must be None or an integer")
+            if ollama_num_ctx <= 0:
+                raise ValueError("ollama_num_ctx must be positive")
 
         tests = self._with_required_scale_test(tests)
         test_params = self._validate_test_params(tests, test_params)
