@@ -50,15 +50,23 @@ from the compatible ranges and pins declared in `pyproject.toml`.
 
 ### Run an Evaluation
 
+Start Ollama with `llama3.2:1b` installed. This example requests six loops
+across three roots and the two default scales.
+
 ```python
-from conductor_eval import Evaluator
+from conductor_eval import EvaluationCase, Evaluator
 
 evaluator = Evaluator(temperature=0.0)
 
+quarter_notes = EvaluationCase(
+    name="Quarter notes",
+    prompt="an arpeggiator using only quarter notes",
+    test_params={"duration": {"duration": "quarter"}},
+)
 results = evaluator.evaluate(
-    prompts="an arpeggiator using only quarter notes",
+    cases=[quarter_notes],
     roots=["C", "G", "D"],
-    models="openai",
+    models=["llama3.2:1b"],
     run_name="my_first_eval",
 )
 ```
@@ -79,9 +87,12 @@ phrase `RUN CLOUD EVALUATION` before it creates an `Evaluator` or starts any
 provider calls. Pressing Enter, sending no input, or typing anything else aborts the script
 without creating evaluation outputs. 
 
-For smaller intentional runs, prefer writing additional scripts utilizing the
-Python API examples above so you can choose the prompts, roots, models, and run
-name explicitly.
+For a local chord example, run four single-loop tasks with the same Ollama
+model. The script tests two major and two minor block-triad progressions in C.
+
+```powershell
+uv run --locked --all-extras python scripts/chord_progression_eval.py
+```
 
 ### Data Directory
 
@@ -126,6 +137,7 @@ continue portable or legacy operation.
 
 Evaluation data can be large because every run retains Core generation
 artifacts and also copies report MIDI and messages; dashboard exports add HTML
-files. Storage grows with `prompts × roots × two scales × model variants`. Review
+files. Storage grows with the number of cases, scales per case, roots, model
+variants and loops per task. Review
 and remove complete, unneeded runs manually; Eval performs no automatic
 migration or cleanup.

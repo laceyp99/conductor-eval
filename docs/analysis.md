@@ -27,6 +27,7 @@ The dashboard opens at [http://127.0.0.1:8050/](http://127.0.0.1:8050/).
 
 A filter bar at the top of every page lets you narrow results by:
 
+- **Case** selects named cases across the run
 - **Models** -- Select which models to include
 - **Root Notes** -- Filter by root note (e.g. C, F#, Eb)
 - **Scale Type** -- Major, minor, or both
@@ -36,55 +37,72 @@ All charts update in real time when filters change.
 
 ### Dashboard Tabs
 
-#### Tab 1: Overview
+#### Overview
 - Metric cards: total generations, pass rate, best/worst model, total cost, average latency
 - Overall pass rate by model (horizontal bar chart)
 
-#### Tab 2: Model Performance
+#### Model Performance
 - Per-test breakdown: scale vs duration vs overall pass rate per model
 - Major vs minor pass rate comparison per model
 - Model x scale heatmap
 - Model x root heatmap
 
-#### Tab 3: Root & Scale
+#### Root & Scale
 - Pass rate by root note
 - Major vs minor pass rate per root note
 - Full model x root+scale heatmap
 
-#### Tab 4: Latency
+#### Latency
 - Latency distribution box plots per model
 - Latency vs pass rate scatter plot
 
-#### Tab 5: Cost
+#### Cost
 - Total cost by model
 - Cost per generation vs pass rate scatter plot
 
-#### Tab 6: Reasoning *(only shown when `test_reasoning=True`)*
+#### Reasoning *(only shown when `test_reasoning=True`)*
 - Effort impact delta: pass rate change across effort levels per model
 - Reasoning toggle comparison: pass rate with thinking on vs off for toggle-based models
 - Reasoning cost-effectiveness: cost vs pass rate scatter colored by effort level
 
-#### Tab 7: Error Patterns
+#### Error Patterns
 - Generation failure rate (API/conversion errors) per model
 - Most common incorrect pitch classes by model (as note names)
 - Incorrect intervals relative to prompted root per model (e.g. m3, P5 -- helps identify systematic confusions)
 - Incorrect durations by model showing actual vs requested duration
 
+#### Chord Analysis
+
+This tab appears when at least one case in the run selects progression,
+harmonic rhythm, event positions, spans, release or roll. Polyphony alone
+does not qualify. If the global filters exclude every chord case, the tab
+stays visible and shows an empty state.
+
+1. **Strict pass rate** counts loops passing every selected check, including
+   scale and any non-chord checks, divided by passed plus failed loops.
+2. **Chord accuracy** counts correct positions divided by eligible positions
+   from progression checks. Every position has equal weight. A loop can score
+   3/4 here while failing overall. Without eligible progression checks there
+   is no accuracy denominator.
+
+Compare models, named cases and reasoning settings. Position counts use the
+absolute position in the progression. Numeral comparisons use the resolved
+scale degree and chord quality, separating triads from sevenths and retaining
+the original numerals.
+
+Missing and extra tones have separate totals and affected-position rates.
+Two missing tones in a single position add two to the missing total and one
+to the affected-position count. Failure categories count each loop at most
+once per category. A loop can have both timing and pitch errors, so counts
+can overlap. Generation errors, check errors and incomplete evidence also
+appear separately.
+
 ## Exporting
 
 Click the **Export Dashboard** button to save all charts as individual HTML files plus a combined `dashboard.html` to `<evaluations-dir>/<run>/analysis/`. 
 
-The number of exported charts depends on the run's features (16 base charts, plus 3 for reasoning when applicable):
-
-```
-~/.conductor/eval/evaluations/20260210_224954_arpeggiator_local/
-└── analysis/
-    ├── dashboard.html              # Combined single-page dashboard
-    ├── pass_rate_by_model.html
-    ├── per_test_breakdown.html
-    ├── incorrect_intervals.html
-    ├── effort_impact_delta.html    # Only if test_reasoning was used
-    └── ... (up to 19 chart files total)
-```
+Both the combined report and individual charts cover the **full selected
+run**, regardless of active dashboard filters. They include applicable chord
+diagnostics and reasoning comparisons. Filters affect only the live view.
 
 The exported HTML files are self-contained and can be shared without a running server.

@@ -12,7 +12,7 @@ or contribute to the project.
 
 - [Getting started](getting-started.md): install Eval, run a first evaluation,
   understand data locations, and review execution safeguards.
-- [Evaluation guide](evaluation.md): configure prompts, models, reasoning
+- [Evaluation guide](evaluation.md): configure named cases, models, reasoning
   variations, checks, and saved output.
 - [Analysis](analysis.md): launch the optional dashboard and explore exported
   results.

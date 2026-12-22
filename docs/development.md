@@ -68,4 +68,4 @@ The evaluator continues on failures, logging errors and saving partial results:
   rather than hidden as a generation failure.
 - **Ollama** runs synchronously, sorted by model to minimize GPU memory swaps
 - A live **Rich** progress table displays during evaluation with per-model pass rates, latency, and cost
-- Large evaluations (many models x many prompts x many roots) can take significant time and incur API costs
+- Large evaluations (many models x many cases x many roots) can take significant time and incur API costs
