@@ -108,7 +108,7 @@ def test_non_progression_cases_and_empty_states():
         [
             plain,
             *[
-                loop("failed", **{key: failed})
+                loop("failed", case=key, **{key: failed})
                 for key in (
                     "harmonic_rhythm",
                     "chord_event_positions",
@@ -130,6 +130,7 @@ def test_non_progression_cases_and_empty_states():
     assert summary[2][0] == "N/A"
     assert "chord_progression" not in figures
     assert "chord_tones" not in figures
+    assert "Strict loops" in figures["chord_cases"].layout.title.text
     details = figures["chord_diagnostics"].data[0].cells.values
     assert [v for v in details[3] if v] == ["1/6  (16.7%)"] * 6
 

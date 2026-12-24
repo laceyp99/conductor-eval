@@ -287,6 +287,8 @@ def _matrix(data, rows, columns, *, progression=False):
 def _switchable(title, views):
     from .analysis import apply_plotly_theme
 
+    if len(views) == 1:
+        title = f"{title} · {next(iter(views))}"
     fig = go.Figure()
     for i, (name, trace) in enumerate(views.items()):
         trace.name = name
