@@ -1033,28 +1033,6 @@ def build_texture_performance_by_model(df):
     return _finish_check_pass_rate_figure(fig, title)
 
 
-def build_chord_performance_by_model(df):
-    """Each check uses its own eligible loops as the denominator."""
-    title = "Chord Performance by Model"
-    fig = go.Figure()
-    for check, label in CHORD_CHECKS.items():
-        _add_check_pass_rate_trace(
-            fig, df[df[f"{check}_eligible"]], f"{check}_pass", label
-        )
-    if not fig.data:
-        return _empty_performance_figure(title, "No eligible chord checks")
-    return _finish_check_pass_rate_figure(fig, title)
-
-
-def _chord_figures(df):
-    figures = build_chord_figures(df)
-    if figures:
-        figures["chord_performance"] = build_chord_performance_by_model(
-            df[chord_mask(df)]
-        )
-    return figures
-
-
 def build_model_root_heatmap(df):
     """Build heatmap of pass rate at each (model, root) intersection.
 
@@ -2655,16 +2633,32 @@ def create_app(run_path):
         @app.callback(Output("tab-chords-content", "children"), filter_inputs)
         def update_chords(models, roots, scales, variations, cases):
             filtered = apply_filters(df, models, roots, scales, variations, cases)
-            figures = _chord_figures(filtered)
+            figures = build_chord_figures(filtered)
             if not figures:
                 return html.P(
                     "No chord cases match current filters.",
                     style={"color": PLOTLY_TEXT},
                 )
-            return dbc.Row(
-                [dbc.Col(dcc.Graph(figure=fig), width=12) for fig in figures.values()],
-                className="g-3",
-            )
+            details = figures.pop("chord_diagnostics", None)
+            panels = [
+                dcc.Graph(figure=fig, config={"displayModeBar": False})
+                for fig in figures.values()
+            ]
+            if "chord_progression" not in figures:
+                panels.append(html.P("No eligible chord progression positions."))
+            if details is not None:
+                panels.append(
+                    html.Details(
+                        [
+                            html.Summary(
+                                "Check results and overlapping failures",
+                                className="py-2",
+                            ),
+                            dcc.Graph(figure=details, config={"displayModeBar": False}),
+                        ]
+                    )
+                )
+            return html.Div(panels, className="pt-2")
 
     @app.callback(
         Output("tab-overview-content", "children"),
@@ -3092,7 +3086,7 @@ def create_app(run_path):
             "pass_rate_by_model": build_pass_rate_by_model(df),
             "duration_adherence": build_duration_adherence_by_model(df),
             "texture_performance": build_texture_performance_by_model(df),
-            **_chord_figures(df),
+            **build_chord_figures(df),
             "model_root_heatmap": build_model_root_heatmap(df),
             "major_vs_minor": build_major_vs_minor_by_model(df),
             "root_pass_rate": build_root_pass_rate(df),

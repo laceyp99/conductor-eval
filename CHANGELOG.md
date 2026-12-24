@@ -12,5 +12,6 @@
 - Score each loop against every selected check. Only passes and deterministic
   failures contribute to the strict pass rate.
 - Filter by case and compare chord positions, tones and overlapping failures
-  in Chord Analysis. HTML exports cover the full selected run.
+  in Chord Analysis. Switch between sequence, position and numeral grids,
+  and expand the per-check table for details. HTML exports cover the full run.
 - Try four local block-triad tasks with `scripts/chord_progression_eval.py`.

@@ -85,10 +85,19 @@ stays visible and shows an empty state.
    3/4 here while failing overall. Without eligible progression checks there
    is no accuracy denominator.
 
-Compare models, named cases and reasoning settings. Position counts use the
-absolute position in the progression. Numeral comparisons use the resolved
-scale degree and chord quality, separating triads from sevenths and retaining
-the original numerals.
+The summary table compares models and reasoning settings. A missing-tone
+entry of **6 in 3/8** means six tones were missing across three of eight
+positions. **N/A** means there was no eligible evidence.
+
+- **Sequence** shows each case in order. Hover over a single observation for
+  expected and actual notes. Repeated observations show correct/eligible counts.
+- Switch to **Position** to pool cases by absolute position, or **Roman
+  numeral** to compare resolved degree and chord quality across cases.
+- With multiple cases, switch **Case comparison** between strict loop pass
+  rate and chord accuracy. Blank cells have no eligible results.
+- When there are tone errors, the chart shows missing tones to the left
+  and extra tones to the right. Expand **Check results and overlapping
+  failures** for per-check eligibility and affected attempts.
 
 Missing and extra tones have separate totals and affected-position rates.
 Two missing tones in a single position add two to the missing total and one

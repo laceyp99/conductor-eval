@@ -8,7 +8,7 @@ from conductor_eval.analysis import (
     _build_combined_html,
     _format_pass_rate_summary,
     _overall_pass_rate_percent,
-    build_chord_performance_by_model,
+    build_chord_figures,
     build_cost_by_model,
     build_cost_vs_pass,
     build_duration_adherence_by_model,
@@ -350,7 +350,7 @@ def test_global_case_filter_leaves_full_run_exports_intact(tmp_path):
         return app.callback_map[output + ".children"]["callback"].__wrapped__
 
     chord_tab = callback("tab-chords-content")([], [], [], [], ["Baseline"])
-    assert chord_tab.children[0].children.figure.data[0].name == "model"
+    assert chord_tab.children[0].figure.data[0].cells.values[0] == ["model"]
     selected = ([], [], [], [], ["Scale only"])
     assert (
         callback("tab-chords-content")(*selected).children
@@ -367,21 +367,14 @@ def test_global_case_filter_leaves_full_run_exports_intact(tmp_path):
     assert "other-model" in report
     assert "Baseline" in report
     for name in (
-        "chord_strict_pass_rate",
-        "chord_accuracy",
-        "chord_strict_by_case",
-        "chord_accuracy_by_case",
-        "chord_by_position",
-        "chord_by_numeral",
+        "chord_summary",
+        "chord_progression",
         "chord_tones",
-        "chord_failures",
-        "chord_performance",
+        "chord_diagnostics",
     ):
         assert f"chart-{name}" in report
         assert (export / f"{name}.html").is_file()
-    assert "Baseline" in (export / "chord_strict_by_case.html").read_text(
-        encoding="utf-8"
-    )
+    assert "Baseline" in (export / "chord_progression.html").read_text(encoding="utf-8")
 
 
 def test_load_run_flattens_new_check_results(tmp_path):
@@ -697,9 +690,9 @@ def test_texture_performance_uses_each_checks_eligible_rows():
 def test_chord_performance_excludes_ineligible_checks(tmp_path):
     path = _write_run(tmp_path, {"chord_roll": {"ran": True, "eligible": False}})
     df, _, _ = load_run(path)
-    fig = build_chord_performance_by_model(df)
-    assert not fig.data
-    assert fig.layout.annotations[0].text == "No eligible chord checks"
+    diagnostics = build_chord_figures(df)["chord_diagnostics"].data[0]
+    assert "Chord Roll" not in diagnostics.cells.values[1]
+    assert "Ineligible" in diagnostics.cells.values[1]
 
 
 def test_rate_charts_share_passed_and_generation_count_context():

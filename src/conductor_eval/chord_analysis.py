@@ -2,7 +2,7 @@
 
 import pandas as pd
 import plotly.graph_objects as go
-from conductor_core.music import SCALE_INTERVALS
+from conductor_core.music import SCALE_INTERVALS, pitch_class_to_note
 
 from .checks import _ROMAN_DEGREES
 
@@ -77,6 +77,7 @@ def _observations(df):
                             {
                                 "model": row.model,
                                 "case_name": row.case_name,
+                                "notes": _note_detail(bar),
                                 "position": bar["bar"],
                                 "numeral": bar["numeral"],
                                 "degree": _degree_quality(row.scale, bar["numeral"]),
@@ -95,78 +96,298 @@ def _observations(df):
         if {"Missing tones", "Extra tones"} <= causes:
             causes.add("Both missing and extra")
         failures.append({"model": row.model, **dict.fromkeys(sorted(causes), True)})
-    return pd.DataFrame(positions), pd.DataFrame(failures)
+    return pd.DataFrame(
+        positions,
+        columns=[
+            "model",
+            "case_name",
+            "notes",
+            "position",
+            "numeral",
+            "degree",
+            "passed",
+            "missing",
+            "extra",
+        ],
+    ), pd.DataFrame(failures)
 
 
-def _rates(df, title, models, group="model", *, empty_message="No eligible loops"):
-    """Draw one model trace per reasoning variant with explicit denominators."""
-    from .analysis import (
-        MODEL_COLORS,
-        _empty_performance_figure,
-        _rate_labels_and_counts,
-        apply_plotly_theme,
-    )
+def _note_detail(bar):
+    lines = []
+    for key in ("expected", "actual", "missing", "extra"):
+        pitches = bar.get(f"{key}_pitch_classes", [])
+        if pitches or key == "actual":
+            names = " ".join(pitch_class_to_note(pc) for pc in pitches)
+            lines.append(f"{key.title()}: {names or 'none'}")
+    return "<br>".join(lines)
 
-    if df.empty:
-        return _empty_performance_figure(title, empty_message)
-    fig = go.Figure()
-    categories = sorted(df[group].unique()) if group != "model" else models
-    for index, model in enumerate(models):
-        rows = df[df["model"] == model]
-        if rows.empty:
-            continue
-        by_group = rows.groupby(group)
-        stats = by_group["passed"].agg(["sum", "size"])
-        rates = stats["sum"] / stats["size"] * 100
-        labels, counts = _rate_labels_and_counts(rates, stats["sum"], stats["size"])
-        if group == "tone":
-            labels = [
-                f"{total} tones · {label}"
-                for total, label in zip(by_group["total"].sum(), labels, strict=True)
-            ]
-        if group == "degree":
-            originals = by_group["numeral"].agg(
-                lambda values: ", ".join(sorted(set(values)))
-            )
-            labels = [
-                f"{label} · {original}"
-                for label, original in zip(labels, originals, strict=True)
-            ]
-        fig.add_bar(
-            name=model,
-            x=rates.tolist(),
-            y=stats.index.astype(str).tolist(),
-            marker_color=MODEL_COLORS[index % len(MODEL_COLORS)],
-            orientation="h",
-            text=labels,
-            customdata=counts,
-            textposition="outside",
-            cliponaxis=False,
-            hovertemplate="%{fullData.name}<br>%{y} · %{text}<extra></extra>",
+
+def _rate(values):
+    if not len(values):
+        return "N/A"
+    passed = int(values.sum())
+    return f"{passed}/{len(values)}  ({passed / len(values):.1%})"
+
+
+def _table(headers, rows):
+    from .analysis import PLOTLY_BG, PLOTLY_CARD_BG, PLOTLY_GRID, PLOTLY_TEXT
+
+    fig = go.Figure(
+        go.Table(
+            header={
+                "values": [f"<b>{h}</b>" for h in headers],
+                "fill_color": PLOTLY_GRID,
+                "align": "left",
+                "height": 34,
+                "line_width": 0,
+            },
+            cells={
+                "values": list(zip(*rows, strict=True)),
+                "fill_color": PLOTLY_CARD_BG,
+                "align": "left",
+                "height": 34,
+                "line_color": PLOTLY_BG,
+            },
         )
+    )
     fig.update_layout(
-        title=title,
-        barmode="group" if group != "model" else "overlay",
-        showlegend=group != "model",
-        legend={"orientation": "h", "y": -0.15},
-        height=max(320, 180 + 32 * sum(len(trace.y) for trace in fig.data)),
+        paper_bgcolor=PLOTLY_BG,
+        font={"color": PLOTLY_TEXT, "size": 13},
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        height=min(400, 36 + 34 * len(rows)),
     )
-    apply_plotly_theme(fig)
-    fig.update_yaxes(
-        type="category",
-        categoryorder="array",
-        categoryarray=list(map(str, categories)),
-        ticklabelstandoff=10,
-        autorange="reversed",
-        automargin=True,
-    )
-    fig.update_xaxes(range=[0, 100], ticksuffix="%")
-    fig.update_layout(margin_r=230 if group in {"tone", "degree"} else 150)
     return fig
 
 
-def build_chord_figures(df: pd.DataFrame) -> dict[str, go.Figure]:
-    """Build the tab and report in reading order, omitting inapplicable breakdowns."""
+def _summary(loops, positions, models):
+    rows = []
+    for model in models:
+        eligible = loops[(loops.model == model) & loops.overall_eligible]
+        bars = positions[positions.model == model]
+        tones = [
+            f"{bars[k].sum()} in {(bars[k] > 0).sum()}/{len(bars)}"
+            if len(bars)
+            else "N/A"
+            for k in ("missing", "extra")
+        ]
+        rows.append([model, _rate(eligible.overall_pass), _rate(bars.passed), *tones])
+    return _table(
+        ["Model", "Strict loops", "Correct chords", "Missing tones", "Extra tones"],
+        rows,
+    )
+
+
+def _diagnostics(loops, failures, models):
+    rows = []
+    for model in models:
+        subset = loops[loops.model == model]
+        for key, label in CHORD_CHECKS.items():
+            checks = [
+                r[key] for r in subset.check_results if r.get(key, {}).get("eligible")
+            ]
+            if checks:
+                passed = pd.Series([c["passed"] for c in checks])
+                rows.append([model, label, _rate(passed), ""])
+        for cause, values in (
+            failures[failures.model == model].drop(columns="model").items()
+        ):
+            if values.any():
+                rows.append([model, cause, "", _rate(values.eq(True))])
+    if rows:
+        return _table(
+            ["Model", "Check or issue", "Passed / eligible", "Affected / attempts"],
+            rows,
+        )
+    return None
+
+
+def _matrix(data, rows, columns, *, progression=False):
+    # Rows are (case, model) pairs in sequence view, model names elsewhere.
+    grouped = data.groupby(
+        ["case_name", "model", columns] if progression else ["model", columns]
+    )
+    keys = sorted(data[columns].unique())
+    z, labels, details = [], [], []
+    for row in rows:
+        scores, text, hover = [], [], []
+        for key in keys:
+            group = (*row, key) if progression else (row, key)
+            if group not in grouped.groups:
+                scores.append(None)
+                text.append("")
+                hover.append("")
+                continue
+            cells = grouped.get_group(group)
+            passed = cells.passed
+            score = passed.mean()
+            # A single sequence cell distinguishes omission from substitution.
+            # All aggregate cells use the fraction of correct positions.
+            omission = (
+                progression
+                and len(cells) == 1
+                and not score
+                and not cells.extra.iloc[0]
+            )
+            scores.append(-1 if omission else score)
+            label = f"{int(passed.sum())}/{len(cells)}"
+            detail = _rate(passed)
+            if "numeral" in cells:
+                numerals = ", ".join(sorted(set(cells.numeral)))
+                detail += f"<br>{numerals}"
+                if progression:
+                    label = f"<b>{numerals}</b>  {label}"
+                if len(cells) == 1:
+                    detail += "<br>" + cells.notes.iloc[0]
+                    if progression:
+                        missing, extra = cells.missing.iloc[0], cells.extra.iloc[0]
+                        result = (
+                            "✓"
+                            if score
+                            else " ".join(
+                                x
+                                for x in [
+                                    f"-{missing}" if missing else "",
+                                    f"+{extra}" if extra else "",
+                                ]
+                                if x
+                            )
+                        )
+                        label = f"<b>{numerals}</b>  {result}"
+                else:
+                    detail += f"<br>Missing tones: {cells.missing.sum()} · Extra tones: {cells.extra.sum()}"
+            text.append(label)
+            hover.append(detail)
+        z.append(scores)
+        labels.append(text)
+        details.append(hover)
+    return go.Heatmap(
+        x=[str(k) for k in keys],
+        y=[f"{case} · {model}" for case, model in rows] if progression else rows,
+        z=z,
+        text=labels,
+        texttemplate="%{text}",
+        textfont={"color": "white", "size": 13},
+        customdata=details,
+        hovertemplate="%{y}<br>%{x} · %{customdata}<extra></extra>",
+        hoverongaps=False,
+        xgap=4,
+        ygap=4,
+        zmin=-1,
+        zmax=1,
+        showscale=False,
+        colorscale=[
+            [0, "#89531c"],
+            [0.5, "#823946"],
+            [0.75, "#545877"],
+            [1, "#146858"],
+        ],
+    )
+
+
+def _switchable(title, views):
+    from .analysis import apply_plotly_theme
+
+    fig = go.Figure()
+    buttons = []
+    for i, (name, trace) in enumerate(views.items()):
+        trace.visible = i == 0
+        fig.add_trace(trace)
+        buttons.append(
+            {
+                "label": name,
+                "method": "update",
+                "args": [
+                    {"visible": [j == i for j in range(len(views))]},
+                    {
+                        "yaxis.autorange": "reversed",
+                        "xaxis.autorange": True,
+                        "height": 120 + 42 * len(trace.y),
+                    },
+                ],
+            }
+        )
+    apply_plotly_theme(fig)
+    fig.update_layout(
+        title={
+            "text": title,
+            "x": 0,
+            "y": 1,
+            "yanchor": "top",
+            "pad_t": 12,
+            "font_size": 17,
+        },
+        margin={"t": 88, "b": 15, "l": 12, "r": 12},
+        height=120 + 42 * len(fig.data[0].y),
+        updatemenus=[
+            {
+                "type": "buttons",
+                "buttons": buttons,
+                "direction": "right",
+                "x": 1,
+                "xanchor": "right",
+                "y": 1,
+                "yanchor": "bottom",
+                "pad": {"b": 26},
+                "bgcolor": "#e3e8f0",
+                "font": {"color": "#19233c"},
+                "borderwidth": 0,
+            }
+        ]
+        if len(views) > 1
+        else [],
+    )
+    fig.update_xaxes(type="category", side="top", automargin=True, showgrid=False)
+    fig.update_yaxes(
+        type="category",
+        autorange="reversed",
+        automargin=True,
+        showgrid=False,
+        ticklabelstandoff=7,
+    )
+    return fig
+
+
+def _tones(positions, models):
+    from .analysis import apply_plotly_theme
+
+    fig = go.Figure()
+    for key, sign, color in [("missing", -1, "#f2b76a"), ("extra", 1, "#bd9aff")]:
+        groups = [positions.loc[positions.model == model, key] for model in models]
+        fig.add_bar(
+            name=key.title(),
+            orientation="h",
+            y=models,
+            x=[int(g.sum()) * sign for g in groups],
+            marker_color=color,
+            customdata=[
+                f"{g.sum()} {key} tones<br>Affected positions: {_rate(g > 0)}"
+                for g in groups
+            ],
+            hovertemplate="%{y}<br>%{customdata}<extra></extra>",
+            text=[str(g.sum()) if g.sum() else "" for g in groups],
+            textposition="outside",
+            cliponaxis=False,
+        )
+    apply_plotly_theme(fig)
+    limit = max(abs(x) for trace in fig.data for x in trace.x)
+    fig.update_layout(
+        title="Missing vs extra tones",
+        barmode="relative",
+        height=125 + 40 * len(models),
+        margin={"t": 60, "b": 25, "r": 36, "l": 12},
+        legend={"orientation": "h", "x": 1, "xanchor": "right", "y": 1.1},
+    )
+    fig.update_xaxes(
+        range=[-limit * 1.15, limit * 1.15],
+        showticklabels=False,
+        zerolinecolor="#ffffff",
+    )
+    fig.update_yaxes(autorange="reversed", automargin=True)
+    return fig
+
+
+def build_chord_figures(df):
+    """Share compact views and their selectors between Dash and HTML exports."""
     from .analysis import _sort_model_names
 
     loops = df.loc[chord_mask(df)]
@@ -175,47 +396,37 @@ def build_chord_figures(df: pd.DataFrame) -> dict[str, go.Figure]:
     models = _sort_model_names(loops["model"].unique())
     strict = loops[loops["overall_eligible"]].rename(columns={"overall_pass": "passed"})
     positions, failures = _observations(loops)
-    figures = {
-        "chord_strict_pass_rate": _rates(
-            strict, "Strict pass rate · all selected checks", models
-        ),
-        "chord_accuracy": _rates(
-            positions,
-            "Chord accuracy · eligible positions",
-            models,
-            empty_message="No eligible chord progression positions",
-        ),
-        "chord_strict_by_case": _rates(
-            strict, "Strict pass rate by case", models, "case_name"
-        ),
-    }
+    figures = {"chord_summary": _summary(loops, positions, models)}
     if not positions.empty:
-        for group, stem, label in [
-            ("case_name", "accuracy_by_case", "case"),
-            ("position", "by_position", "absolute position"),
-            ("degree", "by_numeral", "degree and quality"),
-        ]:
-            figures[f"chord_{stem}"] = _rates(
-                positions, f"Chord accuracy by {label}", models, group
-            )
-        tones = positions.melt(
-            id_vars="model",
-            value_vars=["missing", "extra"],
-            var_name="tone",
-            value_name="total",
+        rows = [
+            (case, m)
+            for case, group in positions.groupby("case_name")
+            for m in models
+            if m in group.model.values
+        ]
+        figures["chord_progression"] = _switchable(
+            "Progression",
+            {
+                "Sequence": _matrix(positions, rows, "position", progression=True),
+                "Position": _matrix(positions, models, "position"),
+                "Roman numeral": _matrix(positions, models, "degree"),
+            },
         )
-        tones["passed"] = tones["total"] > 0
-        figures["chord_tones"] = _rates(
-            tones, "Tone totals · share of positions affected", models, "tone"
+        figures["chord_progression"].update_layout(
+            title_subtitle_text="✓ Correct · - Missing tones · + Extra tones · Hover for notes and counts",
+            title_subtitle_font_size=13,
         )
-    # Each column denotes membership, so repeated failures count only once per loop.
-    causes = failures.melt(id_vars="model", var_name="cause", value_name="passed")
-    causes["passed"] = causes["passed"].eq(True)
-    figures["chord_failures"] = _rates(
-        causes,
-        "Failures per category · share of all attempts (overlap allowed)",
-        models,
-        "cause",
-        empty_message="No failures in this selection",
-    )
+    if loops.case_name.nunique() > 1:
+        views = {}
+        if not strict.empty:
+            views["Strict loops"] = _matrix(strict, models, "case_name")
+        if not positions.empty:
+            views["Chord accuracy"] = _matrix(positions, models, "case_name")
+        if views:
+            figures["chord_cases"] = _switchable("Case comparison", views)
+    if not positions.empty and positions[["missing", "extra"]].any().any():
+        figures["chord_tones"] = _tones(positions, models)
+    diagnostics = _diagnostics(loops, failures, models)
+    if diagnostics is not None:
+        figures["chord_diagnostics"] = diagnostics
     return figures
