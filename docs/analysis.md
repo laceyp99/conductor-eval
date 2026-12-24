@@ -91,8 +91,10 @@ positions. **N/A** means there was no eligible evidence.
 
 - **Sequence** shows each case in order. Hover over a single observation for
   expected and actual notes. Repeated observations show correct/eligible counts.
-- Switch to **Position** to pool cases by absolute position, or **Roman
-  numeral** to compare resolved degree and chord quality across cases.
+- Use the selector beside **Progression** to switch to **Position** for
+  absolute positions across cases, or **Roman numeral** for degree and
+  chord quality. The selected view is highlighted in teal. Use the arrow
+  keys to switch views when the selector has focus.
 - With multiple cases, switch **Case comparison** between strict loop pass
   rate and chord accuracy. Blank cells have no eligible results.
 - When there are tone errors, the chart shows missing tones to the left
@@ -108,10 +110,12 @@ appear separately.
 
 ## Exporting
 
-Click the **Export Dashboard** button to save all charts as individual HTML files plus a combined `dashboard.html` to `<evaluations-dir>/<run>/analysis/`. 
+Click **Export Full Run** to save all charts as individual HTML files plus a combined `dashboard.html` to `<evaluations-dir>/<run>/analysis/`.
 
 Both the combined report and individual charts cover the **full selected
 run**, regardless of active dashboard filters. They include applicable chord
 diagnostics and reasoning comparisons. Filters affect only the live view.
 
-The exported HTML files are self-contained and can be shared without a running server.
+The combined report and both switchable chord charts include Plotly and
+work offline. Other individual charts load Plotly from a CDN and need
+internet access. None require a running Dash server.

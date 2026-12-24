@@ -288,24 +288,11 @@ def _switchable(title, views):
     from .analysis import apply_plotly_theme
 
     fig = go.Figure()
-    buttons = []
     for i, (name, trace) in enumerate(views.items()):
+        trace.name = name
         trace.visible = i == 0
+        trace.meta = {"height": 120 + 42 * len(trace.y)}
         fig.add_trace(trace)
-        buttons.append(
-            {
-                "label": name,
-                "method": "update",
-                "args": [
-                    {"visible": [j == i for j in range(len(views))]},
-                    {
-                        "yaxis.autorange": "reversed",
-                        "xaxis.autorange": True,
-                        "height": 120 + 42 * len(trace.y),
-                    },
-                ],
-            }
-        )
     apply_plotly_theme(fig)
     fig.update_layout(
         title={
@@ -317,24 +304,7 @@ def _switchable(title, views):
             "font_size": 17,
         },
         margin={"t": 88, "b": 15, "l": 12, "r": 12},
-        height=120 + 42 * len(fig.data[0].y),
-        updatemenus=[
-            {
-                "type": "buttons",
-                "buttons": buttons,
-                "direction": "right",
-                "x": 1,
-                "xanchor": "right",
-                "y": 1,
-                "yanchor": "bottom",
-                "pad": {"b": 26},
-                "bgcolor": "#e3e8f0",
-                "font": {"color": "#19233c"},
-                "borderwidth": 0,
-            }
-        ]
-        if len(views) > 1
-        else [],
+        height=fig.data[0].meta["height"],
     )
     fig.update_xaxes(type="category", side="top", automargin=True, showgrid=False)
     fig.update_yaxes(

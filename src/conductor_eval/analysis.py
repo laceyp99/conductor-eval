@@ -18,7 +18,8 @@ from conductor_core.music import (
     pitch_class_to_interval,
     pitch_class_to_note,
 )
-from dash import Input, Output, dcc, html
+from dash import MATCH, Input, Output, State, dcc, html
+from plotly.offline import get_plotlyjs
 
 from conductor_eval.cases import SCHEMA_VERSION
 from conductor_eval.chord_analysis import CHORD_CHECKS, build_chord_figures, chord_mask
@@ -2478,6 +2479,94 @@ def build_filter_bar(df):
     return dbc.Row(controls, className="mb-3 g-2")
 
 
+_VIEW_STYLE = """
+.chord-view { position:relative; container-type:inline-size; }
+.chord-switch {
+    position:absolute; z-index:2; right:0; top:9px; display:flex;
+    padding:3px; gap:3px; background:#111226; border:1px solid #373853;
+    border-radius:10px; font:13px/18px 'Segoe UI',sans-serif;
+}
+.chord-switch label {
+    position:relative; margin:0; cursor:pointer; padding:7px 13px;
+    border-radius:7px; color:#bcc4de; transition:background-color .15s,color .15s;
+}
+.chord-switch input { position:absolute; opacity:0; inset:0; cursor:pointer; width:100%; }
+.chord-view .chord-switch label:hover { background:#252940; color:white; }
+.chord-view .chord-switch label:has(input:checked) {
+    background:#254d52; color:#a0f4e5; box-shadow:inset 0 0 0 1px #38716f;
+}
+.chord-switch label:has(:focus-visible) { outline:2px solid #a0f4e5; }
+@container (max-width: 740px) {
+    .chord-switch { position:static; width:fit-content; margin-left:auto; flex-wrap:wrap; }
+    .chord-switch label { padding:6px 8px; }
+}
+"""
+
+
+def _view_options(name, fig):
+    if name in {"chord_cases", "chord_progression"} and len(fig.data) > 1:
+        return [trace.name for trace in fig.data]
+    return []
+
+
+def _chord_panel(name, fig):
+    config = {"displayModeBar": False}
+    options = _view_options(name, fig)
+    if not options:
+        return dcc.Graph(figure=fig, config=config)
+    return html.Div(
+        [
+            dcc.RadioItems(
+                id={"type": "chord-switch", "chart": name},
+                options=options,
+                value=options[0],
+                className="chord-switch",
+            ),
+            dcc.Graph(
+                id={"type": "chord-view", "chart": name}, figure=fig, config=config
+            ),
+        ],
+        className="chord-view",
+        role="group",
+        **{"aria-label": fig.layout.title.text},
+    )
+
+
+def _chart_html(name, fig, *, standalone=False):
+    options = _view_options(name, fig)
+    if standalone and not options:
+        return fig.to_html(include_plotlyjs="cdn")
+    markup = fig.to_html(
+        include_plotlyjs=standalone,
+        full_html=False,
+        div_id=f"chart-{name}",
+    )
+    if options:
+        controls = "".join(
+            f'<label><input type="radio" name="{name}" value="{i}"'
+            f"{' checked' if i == 0 else ''}>{escape(label)}</label>"
+            for i, label in enumerate(options)
+        )
+        markup = f"""<div class="chord-view">
+<div class="chord-switch" role="radiogroup" aria-label="{escape(fig.layout.title.text)}">
+{controls}</div>{markup}</div>
+<script>
+document.getElementById('chart-{name}').closest('.chord-view')
+    .querySelector('.chord-switch').onchange = event => {{
+        const graph = document.getElementById('chart-{name}');
+        const index = Number(event.target.value);
+        Plotly.update(graph, {{visible: graph.data.map((_, i) => i === index)}},
+            {{height: graph.data[index].meta.height, 'yaxis.autorange': 'reversed',
+              'xaxis.autorange': true}});
+    }};
+</script>"""
+    if standalone:
+        return (
+            f'<!doctype html><meta charset="utf-8"><style>{_VIEW_STYLE}</style>{markup}'
+        )
+    return markup
+
+
 def create_app(run_path):
     """Create and configure the Dash application.
 
@@ -2629,6 +2718,20 @@ def create_app(run_path):
     ]
 
     if has_chords:
+        app.index_string = app.index_string.replace(
+            "</head>", f"<style>{_VIEW_STYLE}</style></head>"
+        )
+        app.clientside_callback(
+            """function(view, figure) {
+                const data = figure.data.map(t => ({...t, visible: t.name === view}));
+                const height = data.find(t => t.visible).meta.height;
+                return {...figure, data, layout: {...figure.layout, height}};
+            }""",
+            Output({"type": "chord-view", "chart": MATCH}, "figure"),
+            Input({"type": "chord-switch", "chart": MATCH}, "value"),
+            State({"type": "chord-view", "chart": MATCH}, "figure"),
+            prevent_initial_call=True,
+        )
 
         @app.callback(Output("tab-chords-content", "children"), filter_inputs)
         def update_chords(models, roots, scales, variations, cases):
@@ -2640,10 +2743,7 @@ def create_app(run_path):
                     style={"color": PLOTLY_TEXT},
                 )
             details = figures.pop("chord_diagnostics", None)
-            panels = [
-                dcc.Graph(figure=fig, config={"displayModeBar": False})
-                for fig in figures.values()
-            ]
+            panels = [_chord_panel(name, fig) for name, fig in figures.items()]
             if "chord_progression" not in figures:
                 panels.append(html.P("No eligible chord progression positions."))
             if details is not None:
@@ -3111,7 +3211,9 @@ def create_app(run_path):
 
         # Save individual charts
         for name, fig in figures.items():
-            fig.write_html(str(export_dir / f"{name}.html"), include_plotlyjs="cdn")
+            (export_dir / f"{name}.html").write_text(
+                _chart_html(name, fig, standalone=True), encoding="utf-8"
+            )
 
         # Build combined dashboard HTML
         combined_html = _build_combined_html(figures, run_name, timestamp, totals, df)
@@ -3171,9 +3273,7 @@ def _build_combined_html(figures, run_name, timestamp, totals, df):
     chart_divs = []
     for name, fig in figures.items():
         title = name.replace("_", " ").title()
-        div_html = fig.to_html(
-            include_plotlyjs=False, full_html=False, div_id=f"chart-{name}"
-        )
+        div_html = _chart_html(name, fig)
         chart_divs.append(
             f'<div class="chart-section"><h3>{title}</h3>{div_html}</div>'
         )
@@ -3183,8 +3283,9 @@ def _build_combined_html(figures, run_name, timestamp, totals, df):
 <head>
     <meta charset="utf-8">
     <title>Conductor Eval Dashboard: {escaped_run_name}</title>
-    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <script>{get_plotlyjs()}</script>
     <style>
+        {_VIEW_STYLE}
         body {{ background-color: {PLOTLY_BG}; color: {PLOTLY_TEXT}; font-family: 'Segoe UI', sans-serif; margin: 0; padding: 20px; }}
         h1 {{ color: #5dade2; }}
         h3 {{ color: #999; border-bottom: 1px solid {PLOTLY_ACCENT}; padding-bottom: 8px; }}

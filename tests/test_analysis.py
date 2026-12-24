@@ -366,6 +366,12 @@ def test_global_case_filter_leaves_full_run_exports_intact(tmp_path):
     report = (export / "dashboard.html").read_text(encoding="utf-8")
     assert "other-model" in report
     assert "Baseline" in report
+    progression = (export / "chord_progression.html").read_text(encoding="utf-8")
+    for document in (report, progression):
+        assert 'role="radiogroup" aria-label="Progression"' in document
+        assert "checked>Sequence</label>" in document
+        assert ">Position</label>" in document
+        assert ">Roman numeral</label>" in document
     for name in (
         "chord_summary",
         "chord_progression",
