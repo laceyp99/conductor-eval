@@ -37,7 +37,7 @@ results = evaluator.evaluate(
 )
 ```
 
-The evaluator runs both major and minor scales for every root. Core sends the model the key, the key's scale notes, and your prompt:
+By default, the evaluator runs each case in major and minor for every root. Core sends the model the key, the key's scale notes, and your prompt:
 
 ```text
 Key: C major
@@ -51,11 +51,11 @@ See `messages.json` for the message the model received.
 
 ### Multiple cases
 
-**Breaking change.** Replace `prompts` and run-wide `tests` and `test_params`
-with a list of frozen `EvaluationCase` objects. Each needs a nonblank name and
-prompt, plus explicit `test_params`. Eval trims names and checks uniqueness
-without regard to case. It copies nested parameters when constructing a case
-and again for each task. Invalid cases fail before run creation or generation.
+Pass a list of `EvaluationCase` objects to `evaluate(cases=...)`. Each case
+requires a nonblank name and prompt, plus explicit `test_params`. Case names
+must be unique after trimming whitespace and ignoring capitalization.
+Eval validates all cases before creating the run directory or requesting
+generation.
 
 ```python
 minor_chords = EvaluationCase(
@@ -128,8 +128,7 @@ results = evaluator.evaluate(
 
 The keys of `test_params` select the checks. Eval adds `scale` to every case.
 Use `test_params={}` for scale alone, or `test_params={"polyphony": {}}`
-for scale and the default two-voice minimum. Eval does not infer checks or
-their parameters from prompt wording.
+for scale and the default two-voice minimum.
 
 | Test | Description | Parameters |
 |------|-------------|----------------|
@@ -323,10 +322,8 @@ payloads, or host/root logger output.
 
 ### Saved format
 
-**Breaking change.** Both `config.json` and each `test_results.json` require
-`schema_version` 1. The dashboard rejects missing or unsupported versions.
-Eval leaves older files untouched and provides no migration. Keep the
-matching Eval version available to inspect older runs.
+The dashboard requires `"schema_version": 1` in the run's `config.json`
+and every `test_results.json` file.
 
 ### Example JSON excerpts
 

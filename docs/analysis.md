@@ -73,40 +73,24 @@ All charts update in real time when filters change.
 
 #### Chord Analysis
 
-This tab appears when at least one case in the run selects progression,
-harmonic rhythm, event positions, spans, release or roll. Polyphony alone
-does not qualify. If the global filters exclude every chord case, the tab
-stays visible and shows an empty state.
+This tab appears when a case includes a chord check. Polyphony alone
+doesn't qualify.
 
-1. **Strict pass rate** counts loops passing every selected check, including
-   scale and any non-chord checks, divided by passed plus failed loops.
-2. **Chord accuracy** counts correct positions divided by eligible positions
-   from progression checks. Every position has equal weight. A loop can score
-   3/4 here while failing overall. Without eligible progression checks there
-   is no accuracy denominator.
+- **Strict loops** shows how many [eligible loops](evaluation.md#overall-pass)
+  passed every selected check, including scale.
+- **Correct chords** counts each eligible progression position equally.
+  A loop can get 3/4 chords right and still fail overall.
+- **Missing tones** and **Extra tones** show totals and affected positions.
+  For example, **6 in 3/8** means six tones across three of eight positions.
 
-The summary table compares models and reasoning settings. A missing-tone
-entry of **6 in 3/8** means six tones were missing across three of eight
-positions. **N/A** means there was no eligible evidence.
+In **Sequence**, hover over a single observation for expected and actual
+notes. Switch to **Position** to compare, for example, the first chord
+across cases, or **Roman numeral** to group by scale degree and chord quality.
 
-- **Sequence** shows each case in order. Hover over a single observation for
-  expected and actual notes. Repeated observations show correct/eligible counts.
-- Use the selector beside **Progression** to switch to **Position** for
-  absolute positions across cases, or **Roman numeral** for degree and
-  chord quality. The selected view is highlighted in teal. Use the arrow
-  keys to switch views when the selector has focus.
-- With multiple cases, switch **Case comparison** between strict loop pass
-  rate and chord accuracy. Blank cells have no eligible results.
-- When there are tone errors, the chart shows missing tones to the left
-  and extra tones to the right. Expand **Check results and overlapping
-  failures** for per-check eligibility and affected attempts.
-
-Missing and extra tones have separate totals and affected-position rates.
-Two missing tones in a single position add two to the missing total and one
-to the affected-position count. Failure categories count each loop at most
-once per category. A loop can have both timing and pitch errors, so counts
-can overlap. Generation errors, check errors and incomplete evidence also
-appear separately.
+**Case comparison** shows strict loop scores or chord accuracy by case.
+Blank cells and **N/A** mean no eligible results. Expand **Check results
+and overlapping failures** to see which checks failed. Each loop counts
+once per failure category and can appear in several.
 
 ## Exporting
 
