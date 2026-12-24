@@ -1,13 +1,9 @@
-"""Shared result outcome compatibility helpers."""
+"""Shared evaluation outcomes."""
 
 
 def get_overall_status(result: dict) -> str:
-    """Return the persisted outcome, with fallbacks for legacy results."""
-    tests = result.get("tests", {})
-    if "overall_status" in tests:
-        return tests["overall_status"]
-    if result.get("error"):
+    """Keep rate limits distinct from other generation errors."""
+    tests = result["tests"]
+    if result.get("error") and "overall_status" not in tests:
         return "generation_error"
-    if tests.get("overall_pass", False):
-        return "passed"
-    return "failed"
+    return tests["overall_status"]

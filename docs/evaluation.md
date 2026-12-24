@@ -20,20 +20,24 @@ flowchart LR
 ### Basic Evaluation
 
 ```python
-from conductor_eval import Evaluator
+from conductor_eval import EvaluationCase, Evaluator
 
 evaluator = Evaluator(temperature=0.0)
 
-# Single prompt, multiple roots, one provider
+quarter_notes = EvaluationCase(
+    name="Quarter notes",
+    prompt="an arpeggiator using only quarter notes",
+    test_params={"duration": {"duration": "quarter"}},
+)
 results = evaluator.evaluate(
-    prompts="an arpeggiator using only quarter notes",
+    cases=[quarter_notes],
     roots=["C", "G"],
     models="openai",
     run_name="quarter_note_test",
 )
 ```
 
-The evaluator runs both major and minor scales for every root. Core sends the model the key, the key's scale notes, and your prompt:
+By default, the evaluator runs each case in major and minor for every root. Core sends the model the key, the key's scale notes, and your prompt:
 
 ```text
 Key: C major
@@ -42,24 +46,44 @@ Scale notes: C, D, E, F, G, A, B
 an arpeggiator using only quarter notes.
 ```
 
-Results label each case `"{prompt} in {root} {scale}"`. Each case's `messages.json` holds the exact message the model received.
+Each result records the case name separately from the original prompt.
+See `messages.json` for the message the model received.
 
-### Multiple Prompts
+### Multiple cases
 
-Test different musical patterns in a single run:
+Pass a list of `EvaluationCase` objects to `evaluate(cases=...)`. Each case
+requires a nonblank name and prompt, plus explicit `test_params`. Case names
+must be unique after trimming whitespace and ignoring capitalization.
+Eval validates all cases before creating the run directory or requesting
+generation.
 
 ```python
+minor_chords = EvaluationCase(
+    name="Minor i-VI-III-VII",
+    prompt="Play sustained block triads on i-VI-III-VII, one per bar",
+    scales=("minor",),
+    test_params={
+        "chord_progression": {
+            "progression": ["i", "VI", "III", "VII"],
+            "beats_per_chord": 4,
+            "strict": True,
+        },
+        "chord_release": {"beats_per_chord": 4, "chord_count": 4},
+    },
+)
 results = evaluator.evaluate(
-    prompts=[
-        "an arpeggiator using only quarter notes",
-        "an arpeggiator using only eighth notes",
-        "an arpeggiator using only sixteenth notes",
-    ],
-    roots=["C", "D", "E", "F", "G", "A", "B"],
-    models="all",
-    run_name="duration_comparison",
+    cases=[quarter_notes, minor_chords],
+    roots=["C", "G"],
+    models=["llama3.2:1b"],
+    run_name="mixed_cases",
 )
 ```
+
+Roots apply across the run. Here the first case uses both default scales
+and the second only minor. That gives three case and scale combinations
+per root, or six generation tasks for one model. Each additional model
+runs its own matrix for each applicable reasoning setting. With
+`batch_size=4`, those six tasks would request 24 loops.
 
 ### Model Selection
 
@@ -85,7 +109,7 @@ When `test_reasoning=True`, the evaluator tests all thinking modes and effort le
 
 ```python
 results = evaluator.evaluate(
-    prompts="complex chord progression",
+    cases=[minor_chords],
     roots=["C", "G"],
     models=["o3", "claude-sonnet-4-5"],
     run_name="reasoning_test",
@@ -102,32 +126,22 @@ results = evaluator.evaluate(
 
 ### Configuring Tests
 
-The `tests` parameter controls which validation tests run on generated MIDI:
+The keys of `test_params` select the checks. Eval adds `scale` to every case.
+Use `test_params={}` for scale alone, or `test_params={"polyphony": {}}`
+for scale and the default two-voice minimum.
 
-```python
-results = evaluator.evaluate(
-    prompts="an arpeggiator using only quarter notes",
-    roots=["C"],
-    models="openai",
-    run_name="scale_only_test",
-    tests=["scale"],  # Only run scale test, skip duration
-)
-```
-
-| Test | Description | Auto-Detection |
+| Test | Description | Parameters |
 |------|-------------|----------------|
-| `scale` | Validates notes belong to the specified scale | Always uses root/scale from prompt |
-| `duration` | Validates note durations match expected value | Detects from keywords: `quarter`, `eighth`, `sixteenth`, `16th`, `8th`, `half`, `whole` |
-| `monophony` | Validates that completed notes never overlap | None; no parameters required |
-| `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | None; set `min_voices` in `test_params` (default: `2`) |
-| `chord_progression` | Validates the diatonic chord in each fixed harmonic span, read from the notes that start in it. Block and rolled chords pass and a melody over the chord is ignored; a chord held over from an earlier span or entering early fails; chord length is left to `chord_release` | None; set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
-| `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | None; set `expected_onsets` in `test_params` |
-| `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | None; set `expected_starts` and `expected_ends` in `test_params` |
-| `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | None; set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
-| `chord_release` | Validates that the chord in every span ends when the span ends; a melody over it is ignored | None; set `beats_per_chord` and `chord_count` in `test_params` |
-| `chord_roll` | Validates that every chord span is staggered: the span's chord begins at two or more different times, and a melody over a block chord doesn't count | None; set `beats_per_chord` and `chord_count` in `test_params` |
-
-The `scale` test always runs since root and scale are always applied to prompts. Duration keywords are owned by `conductor_core.music` as `DURATION_KEYWORDS` and shared with the evaluator. Parameters for the other tests are passed through `test_params`, keyed by test name.
+| `scale` | Validates notes belong to the specified scale | Uses the task root and scale |
+| `duration` | Validates note durations match expected value | Set `duration`, e.g. `quarter`, `eighth`, `sixteenth`, `half`, `whole` |
+| `monophony` | Validates that completed notes never overlap | Use `{}` |
+| `polyphony` | Validates that the MIDI reaches a minimum number of simultaneous voices | Set `min_voices` in `test_params` (default: `2`) |
+| `chord_progression` | Validates the diatonic chord in each fixed harmonic span, read from the notes that start in it. Block and rolled chords pass and a melody over the chord is ignored; a chord held over from an earlier span or entering early fails; chord length is left to `chord_release` | Set `progression` (Roman numerals `I` to `VII`; case is ignored and chord quality comes from the scale, so `v` in a minor key is a minor chord; add `7` or `maj7` for the scale's seventh chords, such as `ii7` or `Imaj7`) and optional `beats_per_chord`/`strict` in `test_params`; root and scale are supplied automatically |
+| `harmonic_rhythm` | Validates that completed notes begin only at the expected beat positions | Set `expected_onsets` in `test_params` |
+| `chord_event_positions` | Validates that every completed note uses an expected start/end beat pair | Set `expected_starts` and `expected_ends` in `test_params` |
+| `chord_spans` | Validates that every chord span holds a chord: at least `min_voices` of the notes starting in the span sound together at some moment | Set `beats_per_chord`, `chord_count`, and optional `min_voices` (default: `3`) in `test_params` |
+| `chord_release` | Validates that the chord in every span ends when the span ends; a melody over it is ignored | Set `beats_per_chord` and `chord_count` in `test_params` |
+| `chord_roll` | Validates that every chord span is staggered: the span's chord begins at two or more different times, and a melody over a block chord doesn't count | Set `beats_per_chord` and `chord_count` in `test_params` |
 
 ### Grading Chord Progressions
 
@@ -171,7 +185,7 @@ the same, so runs that differ only by this value are directly comparable.
 from pathlib import Path
 
 results = evaluator.evaluate(
-    prompts="an arpeggiator using only quarter notes",
+    cases=[quarter_notes],
     roots=["C"],
     models=["qwen3.5:4b"],
     run_name="prompt_variant_a",
@@ -195,7 +209,7 @@ same checks and is saved as its own result.
 
 ```python
 results = evaluator.evaluate(
-    prompts="a i-VI-III-VII progression of held piano chords",
+    cases=[minor_chords],
     roots=["A"],
     models=["qwen3.5:4b"],
     run_name="variation_batch",
@@ -226,7 +240,7 @@ out of it, and the batch then fails as a `generation_error`.
 
 ```python
 results = evaluator.evaluate(
-    prompts="a i-VI-III-VII progression of held piano chords",
+    cases=[minor_chords],
     roots=["A"],
     models="ollama",
     run_name="variation_batch",
@@ -295,7 +309,7 @@ beneath `results/` in a directory named:
 task-<32-character sanitized prompt>-<16-character fingerprint>-<occurrence>
 ```
 
-The fingerprint covers all task inputs and the occurrence always starts at
+The fingerprint includes case identity and resolved check parameters and the occurrence always starts at
 `1`, so repeated tasks remain distinct. A run or task directory collision
 fails instead of overwriting artifacts. Result JSON metadata is authoritative;
 the analysis loader does not infer meaning from directory names. 
@@ -306,7 +320,13 @@ one non-propagating `run.log`, which records run start and completion plus
 contextual task and run failures. Eval does not capture prompts, provider
 payloads, or host/root logger output.
 
-### Example JSON Schemas
+### Saved format
+
+The dashboard requires `"schema_version": 1` in the run's `config.json`
+and every `test_results.json` file.
+
+### Example JSON excerpts
+
 #### config.json
 
 Stores the full configuration used for the run:
@@ -316,11 +336,15 @@ Stores the full configuration used for the run:
     "run_name": "my_first_eval",
     "timestamp": "20260207_143022_123456",
     "run_id": "20260207_143022_123456_my_first_eval-<hash>_<uuid16>",
-    "prompts": ["an arpeggiator using only quarter notes"],
+    "schema_version": 1,
+    "cases": [{
+        "name": "Quarter notes",
+        "prompt": "an arpeggiator using only quarter notes",
+        "scales": ["major", "minor"],
+        "test_params": {"duration": {"duration": "quarter"}}
+    }],
     "roots": ["C", "G"],
-    "scales": ["major", "minor"],
     "models": [["OpenAI", "gpt-5"]],
-    "tests": ["scale", "duration"],
     "test_reasoning": false,
     "temperature": 0.0,
     "batch_size": null,
@@ -369,10 +393,17 @@ Aggregated statistics for the entire run:
 
 #### test_results.json
 
-Individual results for each generation:
+Each loop records the original prompt, case name and resolved expectations.
+Eval fills omitted optional check parameters from the check function defaults.
+The task's root and scale are stored alongside `test_params`.
 
 ```json
 {
+    "schema_version": 1,
+    "case_name": "Quarter notes",
+    "test_params": {
+        "duration": {"duration": "quarter"}
+    },
     "task_id": "task-an_arpeggiator_using-<fingerprint>-1",
     "model": "gpt-5",
     "provider": "OpenAI",
@@ -404,7 +435,6 @@ Individual results for each generation:
         "duration": {
             "ran": true,
             "params": { "duration": "quarter" },
-            "detected_from_prompt": true,
             "total": 16,
             "correct": 16,
             "incorrect": 0,
@@ -420,9 +450,12 @@ Individual results for each generation:
 
 ### Overall Pass
 
-Overall pass rates use only eligible results as their denominator. Each result persists
-an `overall_status` of `passed`, `failed`, `ineligible`, `generation_error`,
-`rate_limited`, or `check_error`. 
+Score each returned loop separately. A pass requires every selected check
+to be eligible and pass. A deterministic failure counts as a failure even
+if another check lacks evidence. Otherwise incomplete evidence, such as a
+check with no examined notes, makes the loop ineligible. Eval records
+generation errors and checker exceptions separately.
 
-A check with no examined notes is ineligible and can never make `overall_pass` true. A checker exception is a `check_error`, is excluded from pass-rate
-denominators, and is reported separately from a musical validation failure.
+The strict pass rate is `passed / (passed + failed)`. For example, two
+passes, one failure and one ineligible loop give 2/3. See
+[Chord Analysis](analysis.md#chord-analysis) for position-level scoring.
