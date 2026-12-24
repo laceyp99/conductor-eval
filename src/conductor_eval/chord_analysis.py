@@ -291,7 +291,9 @@ def _switchable(title, views):
     for i, (name, trace) in enumerate(views.items()):
         trace.name = name
         trace.visible = i == 0
-        trace.meta = {"height": 120 + 42 * len(trace.y)}
+        # Leave room below the grid for angled labels without shrinking rows.
+        label_space = 5 * max(len(label) for label in trace.x)
+        trace.meta = {"height": 120 + 42 * len(trace.y) + label_space}
         fig.add_trace(trace)
     apply_plotly_theme(fig)
     fig.update_layout(
@@ -306,7 +308,7 @@ def _switchable(title, views):
         margin={"t": 88, "b": 15, "l": 12, "r": 12},
         height=fig.data[0].meta["height"],
     )
-    fig.update_xaxes(type="category", side="top", automargin=True, showgrid=False)
+    fig.update_xaxes(type="category", side="bottom", automargin=True, showgrid=False)
     fig.update_yaxes(
         type="category",
         autorange="reversed",

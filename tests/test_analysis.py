@@ -455,18 +455,11 @@ def test_load_run_flattens_new_check_results(tmp_path):
     assert row["monophony_max_polyphony"] == 2
     assert row["polyphony_min_voices"] == 3
     assert row["polyphony_voice_shortfall"] == 1
-    assert [bar["bar"] for bar in row["chord_progression_failed_bars"]] == [2]
-    assert row["harmonic_rhythm_missing_onsets"] == [8.0]
-    assert row["harmonic_rhythm_unexpected_onsets"] == [6.0]
-    assert row["chord_event_positions_missing"] == [
-        {"start_beat": 8.0, "end_beat": 12.0}
-    ]
-    assert row["chord_event_positions_unexpected"] == [
+    checks = row["check_results"]
+    assert checks["harmonic_rhythm"]["missing_onsets"] == [8.0]
+    assert checks["chord_event_positions"]["unexpected_positions"] == [
         {"start_beat": 8.0, "end_beat": 10.0}
     ]
-    assert row["chord_spans_failed_spans"] == [2]
-    assert row["chord_release_failed_spans"] == [1]
-    assert row["chord_roll_failed_spans"] == [1, 2]
 
 
 def test_load_run_uses_persisted_metadata_with_arbitrary_task_directory_names(tmp_path):
@@ -540,8 +533,7 @@ def test_load_run_treats_missing_and_not_run_checks_as_ineligible(tmp_path):
     assert not row["monophony_pass"]
     assert not row["polyphony_ran"]
     assert not row["polyphony_pass"]
-    assert not row["chord_progression_ran"]
-    assert row["chord_progression_failed_bars"] == []
+    assert "chord_progression" not in row["check_results"]
     assert row["scale_pass"]
     assert row["duration_pass"]
 

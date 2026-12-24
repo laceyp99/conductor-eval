@@ -22,7 +22,7 @@ from dash import MATCH, Input, Output, State, dcc, html
 from plotly.offline import get_plotlyjs
 
 from conductor_eval.cases import SCHEMA_VERSION
-from conductor_eval.chord_analysis import CHORD_CHECKS, build_chord_figures, chord_mask
+from conductor_eval.chord_analysis import build_chord_figures, chord_mask
 from conductor_eval.outcomes import get_overall_status
 from conductor_eval.paths import get_evaluations_dir
 
@@ -517,12 +517,6 @@ def load_run(run_path):
         duration_test = tests.get("duration", {})
         monophony_test = tests.get("monophony", {})
         polyphony_test = tests.get("polyphony", {})
-        chord_progression_test = tests.get("chord_progression", {})
-        harmonic_rhythm_test = tests.get("harmonic_rhythm", {})
-        chord_event_positions_test = tests.get("chord_event_positions", {})
-        chord_spans_test = tests.get("chord_spans", {})
-        chord_release_test = tests.get("chord_release", {})
-        chord_roll_test = tests.get("chord_roll", {})
         overall_status = get_overall_status(result)
 
         row = {
@@ -596,56 +590,7 @@ def load_run(run_path):
             ),
             "polyphony_distribution": polyphony_test.get("polyphony_distribution", {}),
             "polyphony_percentages": polyphony_test.get("polyphony_percentages", {}),
-            # Chord identity test
-            "chord_progression_ran": chord_progression_test.get("ran", False),
-            "chord_progression_pass": chord_progression_test.get("passed", False),
-            "chord_progression_params": chord_progression_test.get("params", {}),
-            "chord_progression_bars": chord_progression_test.get("bars", []),
-            # Harmonic rhythm test
-            "harmonic_rhythm_ran": harmonic_rhythm_test.get("ran", False),
-            "harmonic_rhythm_pass": harmonic_rhythm_test.get("passed", False),
-            "harmonic_rhythm_missing_onsets": harmonic_rhythm_test.get(
-                "missing_onsets", []
-            ),
-            "harmonic_rhythm_unexpected_onsets": harmonic_rhythm_test.get(
-                "unexpected_onsets", []
-            ),
-            # Chord event-position test
-            "chord_event_positions_ran": chord_event_positions_test.get("ran", False),
-            "chord_event_positions_pass": chord_event_positions_test.get(
-                "passed", False
-            ),
-            "chord_event_positions_missing": chord_event_positions_test.get(
-                "missing_positions", []
-            ),
-            "chord_event_positions_unexpected": chord_event_positions_test.get(
-                "unexpected_positions", []
-            ),
-            # Chord span, release, and roll tests
-            "chord_spans_ran": chord_spans_test.get("ran", False),
-            "chord_spans_pass": chord_spans_test.get("passed", False),
-            "chord_spans_failed_spans": [
-                span["span"]
-                for span in chord_spans_test.get("spans", [])
-                if not span.get("passed", False)
-            ],
-            "chord_release_ran": chord_release_test.get("ran", False),
-            "chord_release_pass": chord_release_test.get("passed", False),
-            "chord_release_failed_spans": [
-                span["span"]
-                for span in chord_release_test.get("spans", [])
-                if not span.get("passed", False)
-            ],
-            "chord_roll_ran": chord_roll_test.get("ran", False),
-            "chord_roll_pass": chord_roll_test.get("passed", False),
-            "chord_roll_failed_spans": [
-                span["span"]
-                for span in chord_roll_test.get("spans", [])
-                if not span.get("passed", False)
-            ],
         }
-        for check in CHORD_CHECKS:
-            row[f"{check}_eligible"] = tests.get(check, {}).get("eligible", False)
         rows.append(row)
 
     df = pd.DataFrame(rows)
@@ -680,16 +625,7 @@ def load_run(run_path):
             ),
             axis=1,
         )
-        for test_name in (
-            "monophony",
-            "polyphony",
-            "chord_progression",
-            "harmonic_rhythm",
-            "chord_event_positions",
-            "chord_spans",
-            "chord_release",
-            "chord_roll",
-        ):
+        for test_name in ("monophony", "polyphony"):
             df[f"{test_name}_pass"] = df[f"{test_name}_ran"] & df[
                 f"{test_name}_pass"
             ].fillna(False)
@@ -702,19 +638,6 @@ def load_run(run_path):
             ),
             axis=1,
         )
-        df["chord_progression_failed_bars"] = df.apply(
-            lambda r: (
-                [
-                    bar
-                    for bar in r["chord_progression_bars"]
-                    if not bar.get("passed", False)
-                ]
-                if r["chord_progression_ran"]
-                else []
-            ),
-            axis=1,
-        )
-
         # Build model instance names when reasoning is being tested.
         # This overwrites the "model" column so every existing chart function
         # automatically renders model+effort instances with zero code changes.
@@ -2538,6 +2461,7 @@ def _chart_html(name, fig, *, standalone=False):
         return fig.to_html(include_plotlyjs="cdn")
     markup = fig.to_html(
         include_plotlyjs=standalone,
+        config={"displayModeBar": False} if options else None,
         full_html=False,
         div_id=f"chart-{name}",
     )
@@ -2555,8 +2479,10 @@ document.getElementById('chart-{name}').closest('.chord-view')
     .querySelector('.chord-switch').onchange = event => {{
         const graph = document.getElementById('chart-{name}');
         const index = Number(event.target.value);
+        const height = graph.data[index].meta.height;
+        graph.style.height = height + "px";
         Plotly.update(graph, {{visible: graph.data.map((_, i) => i === index)}},
-            {{height: graph.data[index].meta.height, 'yaxis.autorange': 'reversed',
+            {{height, 'yaxis.autorange': 'reversed',
               'xaxis.autorange': true}});
     }};
 </script>"""
@@ -2725,7 +2651,11 @@ def create_app(run_path):
             """function(view, figure) {
                 const data = figure.data.map(t => ({...t, visible: t.name === view}));
                 const height = data.find(t => t.visible).meta.height;
-                return {...figure, data, layout: {...figure.layout, height}};
+                const xaxis = {...figure.layout.xaxis, autorange: true};
+                const yaxis = {...figure.layout.yaxis, autorange: 'reversed'};
+                delete xaxis.range;
+                delete yaxis.range;
+                return {...figure, data, layout: {...figure.layout, height, xaxis, yaxis}};
             }""",
             Output({"type": "chord-view", "chart": MATCH}, "figure"),
             Input({"type": "chord-switch", "chart": MATCH}, "value"),
