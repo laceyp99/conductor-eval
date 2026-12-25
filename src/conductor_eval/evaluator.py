@@ -16,9 +16,11 @@ import traceback
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, timezone
+from importlib.metadata import distribution
 from pathlib import Path
 from uuid import uuid4
 
+import conductor_core
 from conductor_core import (
     EngineConfig,
     GenerationFailure,
@@ -191,6 +193,35 @@ class EvalEngineAdapter:
         return [loops[index] for index in sorted(loops)], messages, cost
 
 
+def _get_core_build() -> tuple[str, str | None]:
+    """Return the installed Core version and its Git commit.
+
+    The commit is None when Core's exact code is unknown: the install metadata
+    has no commit, such as for a local editable install, or Python imported Core
+    from somewhere else, such as a copy on PYTHONPATH.
+    """
+    core = distribution("conductor-core")
+    # Damaged metadata gives None, or KeyError once Python drops the implicit None.
+    try:
+        version = core.version
+    except KeyError:
+        version = None
+    if not version:
+        raise RuntimeError(
+            "Can't read the installed conductor-core version; reinstall it"
+        )
+    installed = Path(core.locate_file("conductor_core/__init__.py"))
+    if Path(conductor_core.__file__).resolve() != installed.resolve():
+        return version, None
+    try:
+        # Installers write direct_url.json for Git and local installs (PEP 610).
+        direct_url = json.loads(core.read_text("direct_url.json") or "{}")
+        commit = direct_url["vcs_info"]["commit_id"]
+    except (ValueError, KeyError, TypeError):
+        commit = None
+    return version, commit
+
+
 def confirm_direct_evaluation(input_func=None) -> bool:
     """
     Confirm before running the expensive direct-execution evaluation.
@@ -339,6 +370,7 @@ class Evaluator:
                 batch_size is outside 2 to 8, or ollama_num_ctx is zero or
                 negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
+            RuntimeError: If the installed conductor-core version can't be read.
         """
         if run_name is None:
             raise ValueError("run_name is required")
@@ -365,6 +397,7 @@ class Evaluator:
                 raise ValueError("ollama_num_ctx must be positive")
 
         cases = validate_cases(cases)
+        core_version, core_commit = _get_core_build()
 
         run_path, run_id, timestamp = self._create_run_directory(run_name)
         logger, handler = self._create_run_logger(run_path, run_id)
@@ -379,6 +412,8 @@ class Evaluator:
                 "run_name": run_name,
                 "timestamp": timestamp,
                 "schema_version": SCHEMA_VERSION,
+                "core_version": core_version,
+                "core_commit": core_commit,
                 "cases": [asdict(case) for case in cases],
                 "roots": roots,
                 "models": [(p, m) for p, m in resolved_models],

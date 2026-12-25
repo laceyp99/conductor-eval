@@ -14,6 +14,10 @@
 - Filter by case and compare chord positions, tones and overlapping failures
   in Chord Analysis. Switch between sequence, position and numeral grids,
   and expand the per-check table for details. HTML exports cover the full run.
+- Record the installed Conductor Core version and commit in each run's
+  `config.json` and `summary.json`. The commit is `null` when it is unknown,
+  such as for a local editable install or a Core copy on `PYTHONPATH`; don't use
+  those runs as baselines.
 - **Results may change.** Update Conductor Core from v0.22.0 to v0.27.0. Its
   default loop and variation prompts now cover seventh and rolled chords, and
   Claude requests enforce the output structure. Don't compare pass rates,

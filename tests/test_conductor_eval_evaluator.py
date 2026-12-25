@@ -4,8 +4,10 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
+from importlib.metadata import PathDistribution
 from types import SimpleNamespace
 
+import conductor_core
 import pytest
 from conductor_core import GenerationRequest, VariationGenerationRequest
 from conductor_core.errors import ProviderRateLimitError
@@ -22,6 +24,13 @@ from mido import Message, MidiFile
 import conductor_eval.evaluator as evaluator_module
 from conductor_eval import EvalEngineAdapter, EvaluationCase, Evaluator
 from conductor_eval.outcomes import get_overall_status
+
+GIT_DIRECT_URL = json.dumps(
+    {
+        "url": "https://example.com/conductor-core.git",
+        "vcs_info": {"vcs": "git", "commit_id": "a" * 40},
+    }
+)
 
 
 def test_texture_checks_are_available():
@@ -195,6 +204,93 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
         assert f"Running task marker={other_marker}" not in log_contents
         assert str(run_path) in log_contents
         assert all(str(other_path) not in log_contents for other_path in other_paths)
+
+
+@pytest.mark.parametrize(
+    ("direct_url", "imported_from", "expected_commit"),
+    [
+        pytest.param(GIT_DIRECT_URL, ".", "a" * 40, id="git"),
+        pytest.param(GIT_DIRECT_URL, "copy", None, id="imported-from-a-copy"),
+        pytest.param(
+            json.dumps(
+                {"url": "file:///conductor-core", "dir_info": {"editable": True}}
+            ),
+            "source",
+            None,
+            id="editable",
+        ),
+        pytest.param(None, ".", None, id="no-direct-url"),
+        pytest.param("not json", ".", None, id="unreadable"),
+    ],
+)
+def test_run_records_installed_core_version_and_commit(
+    monkeypatch, tmp_path, direct_url, imported_from, expected_commit
+):
+    dist_info = tmp_path / "conductor_core-9.8.7.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conductor-core\nVersion: 9.8.7\n",
+        encoding="utf-8",
+    )
+    if direct_url is not None:
+        (dist_info / "direct_url.json").write_text(direct_url, encoding="utf-8")
+    monkeypatch.setattr(
+        evaluator_module, "distribution", lambda name: PathDistribution(dist_info)
+    )
+    monkeypatch.setattr(
+        conductor_core,
+        "__file__",
+        str(tmp_path / imported_from / "conductor_core" / "__init__.py"),
+    )
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    monkeypatch.setattr(evaluator, "_resolve_models", lambda models, logger: [])
+
+    run_id = evaluator.evaluate(
+        cases=[EvaluationCase("Warm", "warm loop", {})],
+        roots=["C"],
+        models="none",
+        run_name="core-build",
+    )["run_id"]
+
+    run_path = tmp_path / "evaluations" / run_id
+    config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
+    summary = json.loads((run_path / "summary.json").read_text(encoding="utf-8"))
+    for saved in (config, summary["config"]):
+        assert saved["core_version"] == "9.8.7"
+        assert saved["core_commit"] == expected_commit
+
+
+class _MissingVersionRaises(PathDistribution):
+    """Mimic Python's planned KeyError for a missing Version field."""
+
+    @property
+    def version(self):
+        raise KeyError("Version")
+
+
+@pytest.mark.parametrize("distribution_type", [PathDistribution, _MissingVersionRaises])
+def test_unreadable_core_version_stops_before_creating_a_run(
+    monkeypatch, tmp_path, distribution_type
+):
+    dist_info = tmp_path / "conductor_core-9.8.7.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conductor-core\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        evaluator_module, "distribution", lambda name: distribution_type(dist_info)
+    )
+    output_dir = tmp_path / "evaluations"
+
+    with pytest.raises(RuntimeError, match="conductor-core version"):
+        Evaluator(output_dir=output_dir).evaluate(
+            cases=[EvaluationCase("Warm", "warm loop", {})],
+            roots=["C"],
+            models="none",
+            run_name="core-build",
+        )
+
+    assert not list(output_dir.glob("*"))
 
 
 def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path):
