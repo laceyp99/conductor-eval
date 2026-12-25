@@ -254,6 +254,29 @@ def test_run_records_installed_core_version_and_commit(
         assert saved["core_commit"] == expected_commit
 
 
+def test_unreadable_core_version_stops_before_creating_a_run(monkeypatch, tmp_path):
+    dist_info = tmp_path / "conductor_core-9.8.7.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conductor-core\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        evaluator_module, "distribution", lambda name: PathDistribution(dist_info)
+    )
+    output_dir = tmp_path / "evaluations"
+
+    # Python plans to raise KeyError itself for a missing Version field.
+    with pytest.raises((RuntimeError, KeyError)):
+        Evaluator(output_dir=output_dir).evaluate(
+            cases=[EvaluationCase("Warm", "warm loop", {})],
+            roots=["C"],
+            models="none",
+            run_name="core-build",
+        )
+
+    assert not list(output_dir.glob("*"))
+
+
 def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     created_logger = None

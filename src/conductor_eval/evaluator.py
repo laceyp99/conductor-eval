@@ -199,6 +199,11 @@ def _get_core_build() -> tuple[str, str | None]:
     editable install, so Core's exact code is unknown.
     """
     core = distribution("conductor-core")
+    # Damaged metadata can give None here instead of raising.
+    if not core.version:
+        raise RuntimeError(
+            "Can't read the installed conductor-core version; reinstall it"
+        )
     try:
         # Installers write direct_url.json for Git and local installs (PEP 610).
         direct_url = json.loads(core.read_text("direct_url.json") or "{}")
