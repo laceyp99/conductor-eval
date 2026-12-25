@@ -361,6 +361,7 @@ class Evaluator:
                 batch_size is outside 2 to 8, or ollama_num_ctx is zero or
                 negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
+            RuntimeError: If the installed conductor-core version can't be read.
         """
         if run_name is None:
             raise ValueError("run_name is required")
