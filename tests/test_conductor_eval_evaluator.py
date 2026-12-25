@@ -1561,6 +1561,7 @@ def test_unsaved_batch_loops_do_not_discard_saved_ones(monkeypatch, tmp_path, un
         assert status == ("generation_error" if failed else "passed")
         assert bool(result["error"]) is failed
         assert result["metrics"]["cost"] == pytest.approx(0.1)
+        assert (result["metrics"]["api_latency"] is None) is failed
         result_dir = run_path / "results" / result["task_id"]
         assert (result_dir / "loop.json").exists()
         assert (result_dir / "loop.mid").exists() is not failed
