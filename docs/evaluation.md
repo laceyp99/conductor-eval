@@ -343,6 +343,8 @@ Stores the full configuration used for the run:
     "timestamp": "20260207_143022_123456",
     "run_id": "20260207_143022_123456_my_first_eval-<hash>_<uuid16>",
     "schema_version": 1,
+    "core_version": "0.27.0",
+    "core_commit": "8c6ae0427f52c5accb4db1218e35d436efd78706",
     "cases": [{
         "name": "Quarter notes",
         "prompt": "an arpeggiator using only quarter notes",
@@ -360,9 +362,16 @@ Stores the full configuration used for the run:
 }
 ```
 
+`core_version` and `core_commit` identify the installed `conductor-core` that
+produced the run. Different Core code can change scores even when every other
+setting matches. `core_commit` is `null` when the install has no commit
+information, such as a local editable install. Core's exact code is then
+unknown, so don't use that run as a baseline.
+
 #### summary.json
 
-Aggregated statistics for the entire run:
+Aggregated statistics for the entire run, plus a `config` copy of
+`config.json` (omitted here):
 
 ```json
 {
