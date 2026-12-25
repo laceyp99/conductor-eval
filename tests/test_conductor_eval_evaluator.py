@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 from conductor_core import GenerationRequest, VariationGenerationRequest
 from conductor_core.errors import ProviderRateLimitError
+from conductor_core.models import Loop
 from conductor_core.music import get_model_info
+from conductor_core.storage import FilesystemArtifactStore
 from conductor_core.variations import (
     VariationBatchMetadata,
     VariationBatchResult,
@@ -1274,6 +1276,7 @@ def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
         MidiFile().save(midi_path)
         items.append(
             SimpleNamespace(
+                index=index,
                 generation=SimpleNamespace(midi_path=str(midi_path)),
                 loop=f"loop {index}",
             )
@@ -1281,6 +1284,7 @@ def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
     batch = SimpleNamespace(
         status="complete",
         items=tuple(items),
+        failures=(),
         metadata=SimpleNamespace(
             messages=[{"role": "assistant", "content": "batch"}], cost=0.2
         ),
@@ -1457,6 +1461,109 @@ def test_failed_batch_records_a_failure_for_every_requested_loop(monkeypatch, tm
         for r in results
     ]
     assert saved == [[{"role": "assistant", "content": "two loops"}]] * 3
+
+
+def _core_loop():
+    return Loop.model_validate(
+        {
+            f"Bar_{n}": {
+                "num": n,
+                "notes": [
+                    {
+                        "pitch": "C",
+                        "octave": 4,
+                        "velocity": 90,
+                        "time": {"start_beat": 1, "duration": 4},
+                    }
+                ],
+                "chords": [],
+            }
+            for n in range(1, 5)
+        }
+    )
+
+
+def test_unsaved_loop_keeps_its_paid_response(monkeypatch, tmp_path):
+    messages = [{"role": "assistant", "content": "loop"}]
+    loop = _core_loop()
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_midi",
+        lambda **kwargs: SimpleNamespace(
+            loop=loop, messages=messages, cost=0.25, provider="Ollama"
+        ),
+    )
+
+    def deny_write(self, *args, **kwargs):
+        raise PermissionError("folder denies writes")
+
+    monkeypatch.setattr(
+        "conductor_core.storage.FilesystemArtifactStore.finalize_generation",
+        deny_write,
+    )
+    evaluator = Evaluator(output_dir=tmp_path / "evaluations")
+    monkeypatch.setattr(
+        evaluator, "_resolve_models", lambda models, logger: [("Ollama", "test")]
+    )
+
+    summary = evaluator.evaluate(
+        cases=[EvaluationCase("Warm", "warm loop", {}, scales=["major"])],
+        roots=["C"],
+        models="test",
+        run_name="unsaved",
+    )
+
+    run_path = tmp_path / "evaluations" / summary["run_id"]
+    (result_dir,) = (run_path / "results").iterdir()
+    result = json.loads((result_dir / "test_results.json").read_text("utf-8"))
+    assert result["tests"]["overall_status"] == "generation_error"
+    assert "PermissionError: folder denies writes" in result["error"]
+    assert result["metrics"]["cost"] == 0.25
+    assert summary["totals"]["total_cost"] == 0.25
+    assert json.loads((result_dir / "messages.json").read_text("utf-8")) == messages
+    saved_loop = (result_dir / "loop.json").read_text("utf-8")
+    assert Loop.model_validate_json(saved_loop) == loop
+    assert not (result_dir / "loop.mid").exists()
+    log = (run_path / "run.log").read_text("utf-8")
+    assert "error_type=PermissionError" in log
+
+
+@pytest.mark.parametrize("unsaved", [{1}, {0, 1, 2}])
+def test_unsaved_batch_loops_do_not_discard_saved_ones(monkeypatch, tmp_path, unsaved):
+    loop = _core_loop()
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_variations",
+        lambda **kwargs: SimpleNamespace(
+            variations=(loop,) * 3,
+            messages=[{"role": "assistant", "content": "batch"}],
+            usage=None,
+            cost=0.3,
+            provider="Ollama",
+        ),
+    )
+    finalize = FilesystemArtifactStore.finalize_generation
+    calls = iter(range(3))
+
+    def deny_some_writes(self, *args, **kwargs):
+        if next(calls) in unsaved:
+            raise PermissionError("folder denies writes")
+        return finalize(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        FilesystemArtifactStore, "finalize_generation", deny_some_writes
+    )
+
+    run_path, results = _run_batch_evaluation(monkeypatch, tmp_path, EvalEngineAdapter)
+
+    assert [result["batch"]["index"] for result in results] == [0, 1, 2]
+    for index, result in enumerate(results):
+        failed = index in unsaved
+        status = result["tests"]["overall_status"]
+        assert status == ("generation_error" if failed else "passed")
+        assert bool(result["error"]) is failed
+        assert result["metrics"]["cost"] == pytest.approx(0.1)
+        result_dir = run_path / "results" / result["task_id"]
+        assert (result_dir / "loop.json").exists()
+        assert (result_dir / "loop.mid").exists() is not failed
 
 
 @pytest.mark.parametrize("batch_size", [1, 9])
