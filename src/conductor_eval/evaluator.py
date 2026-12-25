@@ -199,8 +199,12 @@ def _get_core_build() -> tuple[str, str | None]:
     editable install, so Core's exact code is unknown.
     """
     core = distribution("conductor-core")
-    # Damaged metadata can give None here instead of raising.
-    if not core.version:
+    # Damaged metadata gives None, or KeyError once Python drops the implicit None.
+    try:
+        version = core.version
+    except KeyError:
+        version = None
+    if not version:
         raise RuntimeError(
             "Can't read the installed conductor-core version; reinstall it"
         )
@@ -210,7 +214,7 @@ def _get_core_build() -> tuple[str, str | None]:
         commit = direct_url["vcs_info"]["commit_id"]
     except (ValueError, KeyError, TypeError):
         commit = None
-    return core.version, commit
+    return version, commit
 
 
 def confirm_direct_evaluation(input_func=None) -> bool:
