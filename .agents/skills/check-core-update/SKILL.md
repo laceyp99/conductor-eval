@@ -14,20 +14,22 @@ result reporting, retained run data, and the optional dashboard. Do not copy new
 Core implementation into Eval to work around an API change; adapt Eval to the
 new public Core API or report that the release is not currently compatible.
 
-The dependency is a Git URL pinned to a release tag in `pyproject.toml`. The
-resolved commit is recorded in `uv.lock`; keep both files consistent.
+The dependency is a Git URL pinned to the full commit SHA of a Core release in
+`pyproject.toml`, with the release tag in a comment beside it. A SHA cannot move
+the way a tag can. `uv.lock` records the same commit; keep both files consistent.
 
 ## Workflow
 
 1. Always check first. Read the `conductor-core` dependency in `pyproject.toml`
-   and record its tag before considering any file changes.
-   Confirm the same tag and resolved commit in `uv.lock`. If they disagree,
-   report the existing inconsistency before changing anything.
+   and record its commit and tag comment before considering any file changes.
+   Confirm that the tag points to that commit and that `uv.lock` records the same
+   one. If they disagree, report the existing inconsistency before changing
+   anything.
 
 2. Discover stable tags/releases from `laceyp99/conductor-core` using `gh`
    release/tag commands or `git ls-remote --tags`. Compare versions as semantic
    versions, not as strings, and do not select a prerelease unless the user asks
-   for it. If the current pin is the newest applicable tag, report that Eval is
+   for it. If the current pin is the newest applicable tag's commit, report that Eval is
    already current and make no edits.
 
 3. For every intervening release, read the GitHub release notes and the matching
@@ -58,8 +60,9 @@ resolved commit is recorded in `uv.lock`; keep both files consistent.
    update, upgrade, or sync files. A request to check versions or review release
    notes does not authorize dependency or code changes.
 
-6. When instructed to update, change the tag in `pyproject.toml`, then regenerate
-   `uv.lock` with `uv` so it resolves that exact tag and commit. Do not hand-edit
+6. When instructed to update, change the commit SHA and its tag comment in
+   `pyproject.toml`, then regenerate `uv.lock` with `uv` so it resolves that exact
+   commit. For an annotated tag, use the commit it points to. Do not hand-edit
    the lockfile's resolved commit. Make only compatibility changes required by
    the new public API, and update relevant documentation and changelog if behavior
    or recorded evaluation meaning changes.

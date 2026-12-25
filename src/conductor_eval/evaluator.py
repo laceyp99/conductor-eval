@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from conductor_core import (
     EngineConfig,
+    GenerationFailure,
     GenerationRequest,
     LoopGenerationEngine,
     ProviderId,
@@ -48,8 +49,24 @@ from conductor_eval.paths import get_evaluations_dir
 DIRECT_EVALUATION_CONFIRMATION = "RUN CLOUD EVALUATION"
 
 
+class UnsavedLoopError(RuntimeError):
+    """Core generated a valid loop but could not convert or save it.
+
+    The request still ran, so this keeps the loop, messages and cost for the
+    record. Loops from a variation batch share the batch's messages and cost.
+    """
+
+    def __init__(
+        self, detail: str, loop: Loop, messages: list[dict], cost: float | None
+    ):
+        super().__init__(f"Loop could not be saved: {detail}")
+        self.loop = loop
+        self.messages = messages
+        self.cost = cost
+
+
 class VariationBatchError(RuntimeError):
-    """Core returned a failed variation batch, such as one with the wrong count.
+    """Core returned a variation batch without loops because the count was wrong.
 
     The request still ran, so this keeps its messages and cost for the record.
     """
@@ -94,6 +111,10 @@ class EvalEngineAdapter:
         effort: str | None,
         ollama_num_ctx: int | None = None,
     ) -> tuple[MidiFile, list[dict], float | None]:
+        """Generate one loop and return its MIDI, messages and cost.
+
+        Raises UnsavedLoopError when Core returns a loop it could not save.
+        """
         core_result = self.engine.generate(
             GenerationRequest(
                 key=key,
@@ -108,6 +129,14 @@ class EvalEngineAdapter:
                 ollama_num_ctx=ollama_num_ctx,
             )
         )
+        if isinstance(core_result, GenerationFailure):
+            error = core_result.error
+            raise UnsavedLoopError(
+                f"{type(error).__name__}: {error}",
+                core_result.loop,
+                core_result.messages,
+                core_result.cost,
+            ) from error
         return MidiFile(core_result.midi_path), core_result.messages, core_result.cost
 
     def generate_variations(
@@ -123,12 +152,15 @@ class EvalEngineAdapter:
         use_thinking: bool,
         effort: str | None,
         ollama_num_ctx: int | None = None,
-    ) -> tuple[list[tuple[MidiFile, Loop]], list[dict], float | None]:
+    ) -> tuple[
+        list[tuple[MidiFile | UnsavedLoopError, Loop]], list[dict], float | None
+    ]:
         """Generate one Core variation batch.
 
         Returns each loop's MIDI and JSON in provider order, the batch messages,
-        and the batch cost. Raises VariationBatchError when Core reports a failed
-        batch, such as a wrong variation count, because Core keeps no loops from it.
+        and the batch cost. A loop Core could not save has an UnsavedLoopError in
+        place of its MIDI. Raises VariationBatchError when the provider returned
+        the wrong number of variations, because Core keeps no loops from it.
         """
         batch = self.engine.generate_variations(
             VariationGenerationRequest(
@@ -145,15 +177,18 @@ class EvalEngineAdapter:
                 ollama_num_ctx=ollama_num_ctx,
             )
         )
-        if batch.status != "complete":
+        messages, cost = batch.metadata.messages, batch.metadata.cost
+        if not batch.items and not batch.failures:
             detail = batch.diagnostic.message if batch.diagnostic else batch.status
-            raise VariationBatchError(
-                detail, batch.metadata.messages, batch.metadata.cost
-            )
-        loops = [
-            (MidiFile(item.generation.midi_path), item.loop) for item in batch.items
-        ]
-        return loops, batch.metadata.messages, batch.metadata.cost
+            raise VariationBatchError(detail, messages, cost)
+        loops: dict[int, tuple[MidiFile | UnsavedLoopError, Loop]] = {
+            item.index: (MidiFile(item.generation.midi_path), item.loop)
+            for item in batch.items
+        }
+        for failure in batch.failures:
+            error = UnsavedLoopError(failure.message, failure.loop, messages, cost)
+            loops[failure.index] = (error, failure.loop)
+        return [loops[index] for index in sorted(loops)], messages, cost
 
 
 def confirm_direct_evaluation(input_func=None) -> bool:
@@ -1013,7 +1048,9 @@ class Evaluator:
             task["scale"],
             task["variation_name"],
             type(error).__name__,
-            self._format_traceback(error),
+            # Core reports unsaved batch loops without a traceback.
+            self._format_traceback(error)
+            or "  Not available. See error in this task's test_results.json.",
         )
 
     @staticmethod
@@ -1073,10 +1110,19 @@ class Evaluator:
             result["metrics"]["cost"] = cost
             result["metrics"]["cost_available"] = cost is not None
         except Exception as e:
-            self._log_task_failure(logger, task, e)
-            self._mark_generation_failed(result, e, time.perf_counter() - start_time)
+            elapsed = time.perf_counter() - start_time
+            unsaved = e if isinstance(e, UnsavedLoopError) else None
+            # Log Core's original error so its type and traceback stay visible.
+            self._log_task_failure(logger, task, (unsaved and unsaved.__cause__) or e)
+            self._mark_generation_failed(result, e, elapsed)
+            if unsaved:
+                result["metrics"]["cost"] = unsaved.cost
+                result["metrics"]["cost_available"] = unsaved.cost is not None
             # Still save the result even on failure
-            self._save_results(result, None, [], run_path, task)
+            messages = unsaved.messages if unsaved else []
+            self._save_results(result, None, messages, run_path, task)
+            if unsaved:
+                self._save_loop_json(unsaved.loop, run_path, task)
             return result
 
         # Run tests
@@ -1101,10 +1147,12 @@ class Evaluator:
         """Generate one variation batch and score each loop as its own result.
 
         Each loop is saved under ``results/<task_id>-b<n>`` with its JSON in
-        ``loop.json``. Core keeps a batch whole or not at all, so a failed batch
-        records ``batch_size`` failed results and the denominator stays fixed.
-        Every loop records the whole batch's ``api_latency`` and an equal share of
-        its ``attempt_latency`` and cost, so run totals count each batch once.
+        ``loop.json``. A loop Core could not save records a failed result without
+        affecting the others. A batch that raises records ``batch_size`` failed
+        results, so every batch counts the same number of loops.
+        Every loop records an equal share of the batch's ``attempt_latency`` and
+        cost, so run totals count each batch once. Saved loops also record the
+        whole batch's ``api_latency``; failed ones leave it None.
         """
         size = task["batch_size"]
         items = [
@@ -1148,10 +1196,16 @@ class Evaluator:
         elapsed = time.perf_counter() - start_time
         share = cost / size if cost is not None else None
         for item, result, (midi_file, loop) in zip(items, results, loops, strict=True):
-            result["metrics"]["api_latency"] = elapsed
-            result["metrics"]["attempt_latency"] = elapsed / size
             result["metrics"]["cost"] = share
             result["metrics"]["cost_available"] = share is not None
+            if isinstance(midi_file, UnsavedLoopError):
+                self._log_task_failure(logger, item, midi_file)
+                self._mark_generation_failed(result, midi_file, elapsed / size)
+                self._save_results(result, None, messages, run_path, item)
+                self._save_loop_json(loop, run_path, item)
+                continue
+            result["metrics"]["api_latency"] = elapsed
+            result["metrics"]["attempt_latency"] = elapsed / size
             result["tests"] = self.run_tests(
                 midi_data=midi_file,
                 root=task["root"],
@@ -1159,9 +1213,14 @@ class Evaluator:
                 test_params=task["test_params"],
             )
             self._save_results(result, midi_file, messages, run_path, item)
-            loop_path = run_path / "results" / item["task_id"] / "loop.json"
-            loop_path.write_text(loop.model_dump_json(indent=2), encoding="utf-8")
+            self._save_loop_json(loop, run_path, item)
         return results
+
+    @staticmethod
+    def _save_loop_json(loop: Loop, run_path: Path, task: dict) -> None:
+        """Save the loop's JSON beside its results."""
+        loop_path = run_path / "results" / task["task_id"] / "loop.json"
+        loop_path.write_text(loop.model_dump_json(indent=2), encoding="utf-8")
 
     def _save_results(
         self,

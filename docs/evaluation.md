@@ -221,12 +221,14 @@ results = evaluator.evaluate(
   ID, and `test_results.json` records `batch` as `{"index": i, "size": n}`.
 - `loop.json` holds the loop's JSON as Core validated it, for checks that read
   the model's chord and note choices rather than the MIDI.
-- Core keeps a batch whole or not at all. A failed batch, including one with
-  the wrong number of loops, records `batch_size` results with
-  `generation_error`, so every batch counts the same number of loops. A
-  wrong-count batch still keeps the batch messages and cost.
-- Each loop records the whole batch's `api_latency` and an equal share of its
-  `attempt_latency` and cost, so run totals count each batch once.
+- Every batch records `batch_size` results. If Core can't save one loop, that
+  loop records a `generation_error` and the saved loops are still scored. If
+  the request fails or returns the wrong number of loops, every result records
+  a `generation_error`. A wrong-count batch still keeps the batch messages and
+  cost.
+- Each loop records an equal share of the batch's `attempt_latency` and cost, so
+  run totals count each batch once. Saved loops also record the whole batch's
+  `api_latency`; failed ones leave it `null`.
 - `config.json` records `batch_size` (`null` for single loops).
 
 ### Setting the Ollama Context Window
@@ -275,7 +277,7 @@ directory (shown here with the default suite root):
         └── task-an_arpeggiator_using-<fingerprint>-1/
             ├── loop.mid           # Generated MIDI file
             ├── messages.json      # Chat history (for fine-tuning)
-            ├── loop.json          # Only with batch_size: the loop's JSON
+            ├── loop.json          # With batch_size, or when Core couldn't save the loop
             └── test_results.json  # Individual test results and task metadata
 ```
 
@@ -299,6 +301,10 @@ persistence, and retaining its canonical artifacts preserves provenance and
 provider metadata for debugging. Eval does not selectively delete those files;
 remove an entire completed run externally when its artifacts are no longer
 needed.
+
+When a provider returns a valid loop that Core can't convert or save, the result
+records a `generation_error` with no `loop.mid`. Its `messages.json`, `loop.json`
+and cost are kept, so the paid response isn't lost.
 
 ### Directory Naming
 Run directories include microseconds, a hash-backed 32-character run-name
