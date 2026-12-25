@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from importlib.metadata import PathDistribution
 from types import SimpleNamespace
 
+import conductor_core
 import pytest
 from conductor_core import GenerationRequest, VariationGenerationRequest
 from conductor_core.errors import ProviderRateLimitError
@@ -23,6 +24,13 @@ from mido import Message, MidiFile
 import conductor_eval.evaluator as evaluator_module
 from conductor_eval import EvalEngineAdapter, EvaluationCase, Evaluator
 from conductor_eval.outcomes import get_overall_status
+
+GIT_DIRECT_URL = json.dumps(
+    {
+        "url": "https://example.com/conductor-core.git",
+        "vcs_info": {"vcs": "git", "commit_id": "a" * 40},
+    }
+)
 
 
 def test_texture_checks_are_available():
@@ -199,31 +207,24 @@ def test_evaluations_keep_logs_and_artifacts_isolated_when_overlapping(
 
 
 @pytest.mark.parametrize(
-    ("direct_url", "expected_commit"),
+    ("direct_url", "imported_from", "expected_commit"),
     [
-        pytest.param(
-            json.dumps(
-                {
-                    "url": "https://example.com/conductor-core.git",
-                    "vcs_info": {"vcs": "git", "commit_id": "a" * 40},
-                }
-            ),
-            "a" * 40,
-            id="git",
-        ),
+        pytest.param(GIT_DIRECT_URL, ".", "a" * 40, id="git"),
+        pytest.param(GIT_DIRECT_URL, "copy", None, id="imported-from-a-copy"),
         pytest.param(
             json.dumps(
                 {"url": "file:///conductor-core", "dir_info": {"editable": True}}
             ),
+            "source",
             None,
             id="editable",
         ),
-        pytest.param(None, None, id="no-direct-url"),
-        pytest.param("not json", None, id="unreadable"),
+        pytest.param(None, ".", None, id="no-direct-url"),
+        pytest.param("not json", ".", None, id="unreadable"),
     ],
 )
 def test_run_records_installed_core_version_and_commit(
-    monkeypatch, tmp_path, direct_url, expected_commit
+    monkeypatch, tmp_path, direct_url, imported_from, expected_commit
 ):
     dist_info = tmp_path / "conductor_core-9.8.7.dist-info"
     dist_info.mkdir()
@@ -235,6 +236,11 @@ def test_run_records_installed_core_version_and_commit(
         (dist_info / "direct_url.json").write_text(direct_url, encoding="utf-8")
     monkeypatch.setattr(
         evaluator_module, "distribution", lambda name: PathDistribution(dist_info)
+    )
+    monkeypatch.setattr(
+        conductor_core,
+        "__file__",
+        str(tmp_path / imported_from / "conductor_core" / "__init__.py"),
     )
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     monkeypatch.setattr(evaluator, "_resolve_models", lambda models, logger: [])

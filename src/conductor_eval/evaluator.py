@@ -20,6 +20,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 from uuid import uuid4
 
+import conductor_core
 from conductor_core import (
     EngineConfig,
     GenerationFailure,
@@ -195,8 +196,9 @@ class EvalEngineAdapter:
 def _get_core_build() -> tuple[str, str | None]:
     """Return the installed Core version and its Git commit.
 
-    The commit is None when the install metadata has none, such as for a local
-    editable install, so Core's exact code is unknown.
+    The commit is None when Core's exact code is unknown: the install metadata
+    has no commit, such as for a local editable install, or Python imported Core
+    from somewhere else, such as a copy on PYTHONPATH.
     """
     core = distribution("conductor-core")
     # Damaged metadata gives None, or KeyError once Python drops the implicit None.
@@ -208,6 +210,9 @@ def _get_core_build() -> tuple[str, str | None]:
         raise RuntimeError(
             "Can't read the installed conductor-core version; reinstall it"
         )
+    installed = Path(core.locate_file("conductor_core/__init__.py"))
+    if Path(conductor_core.__file__).resolve() != installed.resolve():
+        return version, None
     try:
         # Installers write direct_url.json for Git and local installs (PEP 610).
         direct_url = json.loads(core.read_text("direct_url.json") or "{}")

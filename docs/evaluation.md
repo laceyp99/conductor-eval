@@ -365,7 +365,8 @@ Stores the full configuration used for the run:
 `core_version` and `core_commit` identify the installed `conductor-core` that
 produced the run. Different Core code can change scores even when every other
 setting matches. `core_commit` is `null` when the install has no commit
-information, such as a local editable install. Core's exact code is then
+information, such as a local editable install, or when Python imports Core from
+somewhere else, such as a copy on `PYTHONPATH`. Core's exact code is then
 unknown, so don't use that run as a baseline.
 
 #### summary.json
