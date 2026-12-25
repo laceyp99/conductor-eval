@@ -226,8 +226,9 @@ results = evaluator.evaluate(
   the request fails or returns the wrong number of loops, every result records
   a `generation_error`. A wrong-count batch still keeps the batch messages and
   cost.
-- Each loop records the whole batch's `api_latency` and an equal share of its
-  `attempt_latency` and cost, so run totals count each batch once.
+- Each loop records an equal share of the batch's `attempt_latency` and cost, so
+  run totals count each batch once. Saved loops also record the whole batch's
+  `api_latency`; failed ones leave it `null`.
 - `config.json` records `batch_size` (`null` for single loops).
 
 ### Setting the Ollama Context Window

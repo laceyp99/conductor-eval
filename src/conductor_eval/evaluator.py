@@ -1048,7 +1048,9 @@ class Evaluator:
             task["scale"],
             task["variation_name"],
             type(error).__name__,
-            self._format_traceback(error),
+            # Core reports unsaved batch loops without a traceback.
+            self._format_traceback(error)
+            or "  Not available. See error in this task's test_results.json.",
         )
 
     @staticmethod
@@ -1148,8 +1150,9 @@ class Evaluator:
         ``loop.json``. A loop Core could not save records a failed result without
         affecting the others. A batch that raises records ``batch_size`` failed
         results, so every batch counts the same number of loops.
-        Every loop records the whole batch's ``api_latency`` and an equal share of
-        its ``attempt_latency`` and cost, so run totals count each batch once.
+        Every loop records an equal share of the batch's ``attempt_latency`` and
+        cost, so run totals count each batch once. Saved loops also record the
+        whole batch's ``api_latency``; failed ones leave it None.
         """
         size = task["batch_size"]
         items = [

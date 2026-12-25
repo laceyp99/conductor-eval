@@ -1564,6 +1564,8 @@ def test_unsaved_batch_loops_do_not_discard_saved_ones(monkeypatch, tmp_path, un
         result_dir = run_path / "results" / result["task_id"]
         assert (result_dir / "loop.json").exists()
         assert (result_dir / "loop.mid").exists() is not failed
+    log = (run_path / "run.log").read_text("utf-8")
+    assert log.count("See error in this task's test_results.json") == len(unsaved)
 
 
 @pytest.mark.parametrize("batch_size", [1, 9])
