@@ -5,19 +5,15 @@ constraints. It runs evaluations through the public `conductor-core` engine,
 applies deterministic MIDI checks, saves results, and provides an optional
 Plotly Dash dashboard for analysis.
 
-Use the guides below to get oriented, run an evaluation, inspect its results,
-or contribute to the project.
-
 ## Guides
 
 - [Getting started](getting-started.md): install Eval, run a first evaluation,
-  understand data locations, and review execution safeguards.
-- [Evaluation guide](evaluation.md): configure named cases, models, reasoning
-  variations, checks, and saved output.
-- [Analysis](analysis.md): launch the optional dashboard and explore exported
-  results.
-- [Development](development.md): run validation, preview the docs, and
-  troubleshoot common issues.
+  and choose where data is stored.
+- [Evaluation guide](evaluation.md): configure cases, models, reasoning
+  settings and checks, and read the saved results.
+- [Analysis](analysis.md): explore a saved run in the dashboard and export it.
+- [Development](development.md): validate changes, preview the docs, and find
+  your way around the code.
 
 ## Project boundaries
 

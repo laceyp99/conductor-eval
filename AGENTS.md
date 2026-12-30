@@ -54,7 +54,7 @@ evaluation and reporting, and the dashboard consumes saved evaluation data.
 - `src/conductor_eval/evaluator.py`: evaluation orchestration.
 - `src/conductor_eval/checks.py`: deterministic MIDI checks.
 - `src/conductor_eval/analysis.py`: optional dashboard and exports.
-- `tests/`: evaluator, boundary, and direct-run guard coverage.
+- [Code layout](docs/development.md#code-layout) lists the rest.
 
 ## Working rules
 
@@ -69,6 +69,6 @@ evaluation and reporting, and the dashboard consumes saved evaluation data.
 
 ## Validation
 
-See the [documentation installation section](docs/reference.md#installation)
-for environment setup and the [evaluation guide](docs/evaluation.md) for
-evaluation-specific usage.
+Run the commands in [Development](docs/development.md#set-up-and-validate). See
+[installation](docs/getting-started.md#installation) for environment setup and
+the [evaluation guide](docs/evaluation.md) for evaluation-specific usage.

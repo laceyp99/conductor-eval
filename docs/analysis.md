@@ -1,77 +1,65 @@
 # Analysis
 
-The optional Plotly Dash dashboard reads saved evaluation runs; it does not
-perform generation. 
-
-> **Reminder: **Install the dashboard extra before launching it.
+The optional Plotly Dash dashboard reads saved evaluation runs. It does not
+generate loops.
 
 ## Launch the Dashboard
 
-To trigger an interactive run selection:
+The dashboard needs the `dashboard` extra, which the
+[installation commands](getting-started.md#installation) include.
+
+To choose from the runs in your [data directory](getting-started.md#data-directory):
+
 ```powershell
 uv run --locked --all-extras python -m conductor_eval.analysis
 ```
 
-To kickoff with a direct path to a run:
+To open one run, pass its folder path, or only its folder name if it is in the
+data directory:
+
 ```powershell
-uv run --locked --all-extras python -m conductor_eval.analysis "$HOME\.conductor\eval\evaluations\20260210_224954_arpeggiator_local"
+uv run --locked --all-extras python -m conductor_eval.analysis "<run-folder>"
 ```
-Pip users can run the same module with `.\.venv\Scripts\python.exe` 
+
+pip users can run the same module with `.\.venv\Scripts\python.exe`
 instead of the `uv run ... python` prefix.
 
-The dashboard opens at [http://127.0.0.1:8050/](http://127.0.0.1:8050/). 
+Then open [http://127.0.0.1:8050/](http://127.0.0.1:8050/) in your browser. Press
+Ctrl+C in the terminal to stop.
 
-## Dashboard
+The dashboard only opens runs saved with `"schema_version": 1`. Older runs stop
+with an `unsupported or missing schema_version` error.
 
-### Global Filters
+## Filters
 
-A filter bar at the top of every page lets you narrow results by:
+The bar above the tabs filters every chart by model, root note, scale type,
+variation (`standard`, `w_reasoning`, or an effort level) and case. Clearing a
+filter shows everything for it.
 
-- **Case** selects named cases across the run
-- **Models** -- Select which models to include
-- **Root Notes** -- Filter by root note (e.g. C, F#, Eb)
-- **Scale Type** -- Major, minor, or both
-- **Variation** -- Standard and reasoning effort levels
+In runs with `test_reasoning=True`, each reasoning setting appears as its own
+model, such as `gpt-5.4 (high)`.
 
-All charts update in real time when filters change.
+## Tabs
 
-### Dashboard Tabs
+Pass rates count only [eligible loops](evaluation.md#overall-pass).
 
-#### Overview
-- Metric cards: total generations, pass rate, best/worst model, total cost, average latency
-- Overall pass rate by model (horizontal bar chart)
+### Overview
+- Total generations, pass rate, best and worst model, total reported cost, and
+  average latency of successful requests
+- Overall pass rate by model
 
-#### Model Performance
-- Per-test breakdown: scale vs duration vs overall pass rate per model
-- Major vs minor pass rate comparison per model
-- Model x scale heatmap
+### Model Performance
+- Duration adherence per model, for quarter- and eighth-note cases only
+- Major vs minor pass rate per model
+- Monophony and polyphony pass rates per model
 - Model x root heatmap
 
-#### Root & Scale
+### Root & Scale
 - Pass rate by root note
 - Major vs minor pass rate per root note
-- Full model x root+scale heatmap
+- Model x root and scale heatmap
 
-#### Latency
-- Latency distribution box plots per model
-- Latency vs pass rate scatter plot
-
-#### Cost
-- Total cost by model
-- Cost per generation vs pass rate scatter plot
-
-#### Reasoning *(only shown when `test_reasoning=True`)*
-- Effort impact delta: pass rate change across effort levels per model
-- Reasoning toggle comparison: pass rate with thinking on vs off for toggle-based models
-- Reasoning cost-effectiveness: cost vs pass rate scatter colored by effort level
-
-#### Error Patterns
-- Generation failure rate (API/conversion errors) per model
-- Most common incorrect pitch classes by model (as note names)
-- Incorrect intervals relative to prompted root per model (e.g. m3, P5 -- helps identify systematic confusions)
-- Incorrect durations by model showing actual vs requested duration
-
-#### Chord Analysis
+### Chord Analysis
 
 This tab appears when a case includes a chord check. Polyphony alone
 doesn't qualify.
@@ -87,19 +75,48 @@ In **Sequence**, hover over a single observation for expected and actual
 notes. Switch to **Position** to compare, for example, the first chord
 across cases, or **Roman numeral** to group by scale degree and chord quality.
 
-**Case comparison** shows strict loop scores or chord accuracy by case.
+**Case comparison** appears when the run has two or more chord cases. It shows
+strict loop scores or chord accuracy by case.
 Blank cells and **N/A** mean no eligible results. Expand **Check results
 and overlapping failures** to see which checks failed. Each loop counts
 once per failure category and can appear in several.
 
+### Latency
+- Latency distribution per model
+- Latency vs pass rate
+
+### Cost
+- Total cost by model
+- Cost per generation vs pass rate
+
+### Reasoning
+
+This tab appears when the run used `test_reasoning=True`.
+
+- Effort impact: pass rate at the highest effort minus the lowest, per model
+- Reasoning toggle: pass rate, latency and cost with thinking on and off, for
+  models without effort levels
+- Cost-effectiveness: cost vs pass rate, with a line joining each model's
+  effort levels
+
+### Error Patterns
+- Generation failure rate per model
+- Most common incorrect pitch classes per model
+- Incorrect intervals from the prompted root per model, such as m3 or P5, which
+  helps spot systematic confusions
+- Actual vs requested duration of incorrect notes per model
+
+The pitch and interval charts count loops, not notes. A loop that plays the same
+wrong pitch class ten times counts once.
+
 ## Exporting
 
-Click **Export Full Run** to save all charts as individual HTML files plus a combined `dashboard.html` to `<evaluations-dir>/<run>/analysis/`.
+Click **Export Full Run** to save each chart as an HTML file, plus a combined
+`dashboard.html`, in an `analysis/` folder inside the run. Exporting again
+overwrites those files.
 
-Both the combined report and individual charts cover the **full selected
-run**, regardless of active dashboard filters. They include applicable chord
-diagnostics and reasoning comparisons. Filters affect only the live view.
+The export always covers the **full run**. Filters affect only the live view.
 
-The combined report and both switchable chord charts include Plotly and
+The combined report and the chord charts with a view switcher include Plotly and
 work offline. Other individual charts load Plotly from a CDN and need
 internet access. None require a running Dash server.
