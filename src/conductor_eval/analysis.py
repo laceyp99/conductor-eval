@@ -476,13 +476,19 @@ def load_run(run_path):
     """Load all evaluation data from a run directory into a DataFrame.
 
     Recursively walks the results/ tree, reads every test_results.json,
-    and flattens each into a single row.
+    and flattens each into a single row. When the run tested reasoning, the
+    "model" column holds each reasoning setting as its own model, such as
+    "name (high)", and "base_model" keeps the original name.
 
     Args:
         run_path (str): Path to the run directory.
 
     Returns:
         tuple: (pd.DataFrame of all results, dict of config, dict of summary)
+
+    Raises:
+        FileNotFoundError: If config.json is missing.
+        ValueError: If config.json or a result has an unsupported schema_version.
     """
     run_path = Path(run_path)
 
@@ -512,7 +518,6 @@ def load_run(run_path):
         tests = result.get("tests", {})
         metrics = result.get("metrics", {})
 
-        # Scale test details
         scale_test = tests.get("scale", {})
         duration_test = tests.get("duration", {})
         monophony_test = tests.get("monophony", {})
@@ -639,8 +644,8 @@ def load_run(run_path):
             axis=1,
         )
         # Build model instance names when reasoning is being tested.
-        # This overwrites the "model" column so every existing chart function
-        # automatically renders model+effort instances with zero code changes.
+        # This overwrites the "model" column so every chart groups by
+        # model+effort instance.
         df["base_model"] = df["model"].copy()
         if config.get("test_reasoning", False):
 
@@ -694,6 +699,8 @@ def list_available_runs(base_dir=None):
 def select_run_interactive(base_dir=None):
     """Prompt user to select a run from available runs.
 
+    Exits with status 1 when there are no runs.
+
     Args:
         base_dir (str | Path | None): Base directory containing run
             subdirectories. Uses Eval's default evaluations directory when
@@ -737,6 +744,8 @@ def select_run_interactive(base_dir=None):
 
 def apply_filters(df, models, roots, scales, variations, cases=None):
     """Apply global filter selections to the DataFrame.
+
+    An empty selection leaves that column unfiltered.
 
     Args:
         df (pd.DataFrame): Full results DataFrame.
@@ -869,7 +878,7 @@ def _empty_performance_figure(title, message):
 
 
 def _add_check_pass_rate_trace(fig, eligible, pass_column, trace_name):
-    """Add one passed/executed model trace from rows where a check ran."""
+    """Add one pass-rate trace per model from rows already filtered to eligible checks."""
     if eligible.empty:
         return
 
@@ -1309,7 +1318,7 @@ def build_root_scale_heatmap(df):
 
 
 def build_latency_box(df):
-    """Build box plot of API latency per model, split by variation.
+    """Build box plot of successful API latency, one box per model.
 
     Args:
         df (pd.DataFrame): Filtered results DataFrame.
@@ -1559,7 +1568,7 @@ def build_cost_vs_pass(df):
 def build_incorrect_pitches_by_model(df):
     """Build bar chart of most common incorrect pitch classes per model.
 
-    Shows note names and counts for pitch classes that appeared incorrectly.
+    Counts are loops that used the pitch class at least once, not notes.
 
     Args:
         df (pd.DataFrame): Filtered results DataFrame.
@@ -1638,6 +1647,7 @@ def build_incorrect_intervals_by_model(df):
 
     For example, if the test was in C major and the model played Bb, that's a "m7"
     interval. This helps identify systematic errors (e.g. always confusing major/minor 3rds).
+    Counts are loops that used the interval at least once, not notes.
 
     Args:
         df (pd.DataFrame): Filtered results DataFrame.
@@ -1919,7 +1929,7 @@ def build_reasoning_toggle_comparison(df):
     """Build grouped bar chart comparing standard vs reasoning-enabled for legacy toggle models.
 
     Legacy models are those with use_thinking toggle but no effort levels
-    (e.g. claude-opus-4-5, gemini-2.5-pro).
+    (e.g. claude-opus-4-5, claude-haiku-4-5).
 
     Args:
         df (pd.DataFrame): Filtered results DataFrame (must contain base_model column).
@@ -2308,7 +2318,7 @@ def make_metric_card(title, value, subtitle="", color="#5dade2"):
     Args:
         title (str): Card title.
         value (str): Main value to display.
-        subtitle (str): Optional subtitle text.
+        subtitle (str | list[str] | tuple[str, ...]): Optional subtitle, one line per item.
         color (str): Accent color for the value.
 
     Returns:
@@ -2496,7 +2506,8 @@ document.getElementById('chart-{name}').closest('.chord-view')
 def create_app(run_path):
     """Create and configure the Dash application.
 
-    The Reasoning tab is only included when the run's config enables it.
+    The Chord Analysis tab needs a chord check in the run, and the Reasoning tab
+    needs reasoning testing. Exits with status 1 when the run has no results.
 
     Args:
         run_path (str): Path to the evaluation run directory.

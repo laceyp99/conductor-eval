@@ -34,7 +34,8 @@ def scale_test(midi, root, scale):
     Args:
         midi (MidiFile): The MIDI file to check.
         root (str): The root note (e.g., "C", "D#", etc.).
-        scale (str): The scale mode ("Major" or "minor").
+        scale (str): A Core scale name, case-insensitive: "major", "minor",
+            "harmonic minor" or "melodic minor".
 
     Returns:
         dict: A dictionary containing the total number of notes, number of correct notes,
@@ -55,7 +56,6 @@ def scale_test(midi, root, scale):
     acceptable_pcs = [
         (root_pc + interval) % 12 for interval in SCALE_INTERVALS[scale.lower()]
     ]
-    # print(f"Root Note: {root}, Scale Mode: {scale}, Acceptable Pitch Classes: {acceptable_pcs}")
 
     correct = 0
     incorrect = 0
@@ -91,11 +91,14 @@ def duration_test(midi, duration):
 
     Args:
         midi (MidiFile): The MIDI file to check.
-        duration (str): The expected duration of each note event.
+        duration (str): The expected duration name, such as "quarter".
 
     Returns:
         dict: A dictionary containing the total number of notes, number of correct notes,
               number of incorrect notes, and a dictionary of incorrect note lengths.
+
+    Raises:
+        ValueError: If duration is not one of Core's duration names.
     """
     if duration not in DURATION_BEATS:
         raise ValueError(f"Invalid duration: {duration}")
@@ -104,7 +107,6 @@ def duration_test(midi, duration):
     expected_ticks = beats_to_ticks(
         DURATION_BEATS[duration], ticks_per_beat, "duration"
     )
-    # print(f"Expected duration in ticks: {expected_ticks}")
 
     total = 0
     correct = 0
@@ -269,6 +271,9 @@ def chord_progression_test(
     Only notes that start inside a span count toward it, as in the span
     checks. A chord held over from an earlier span leaves the later span
     empty, and a chord that enters early counts toward the earlier span.
+    Unlike the span checks, notes starting after the last span are ignored.
+
+    ``strict`` also fails a span whose chord has tones the numeral doesn't name.
     """
     if not isinstance(strict, bool):
         raise ValueError("strict must be a boolean")
@@ -320,7 +325,7 @@ def chord_progression_test(
 
 
 def harmonic_rhythm_test(midi, expected_onsets):
-    """Test that completed notes begin only at the expected beat positions."""
+    """Test that notes begin at every expected beat position and nowhere else."""
     if not isinstance(expected_onsets, list) or not expected_onsets:
         raise ValueError("expected_onsets must be a non-empty list")
     expected_ticks = {
@@ -347,7 +352,7 @@ def harmonic_rhythm_test(midi, expected_onsets):
 
 
 def chord_event_positions_test(midi, expected_starts, expected_ends):
-    """Test that every completed note uses an expected start/end beat pair."""
+    """Test that notes use every expected start/end beat pair and no others."""
     if not isinstance(expected_starts, list) or not isinstance(expected_ends, list):
         raise ValueError("expected_starts and expected_ends must be lists")
     if not expected_starts or len(expected_starts) != len(expected_ends):
