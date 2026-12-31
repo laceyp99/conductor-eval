@@ -75,8 +75,8 @@ uv run --locked --all-extras python first_eval.py
     Without it, Eval runs every OpenAI, Anthropic and Google model in Core's
     catalog as well as your local ones, and the cloud requests cost money.
 
-If the run finishes with zero generations, Ollama isn't running or the model
-isn't installed. Eval [skips model names it can't find](evaluation.md#model-selection).
+If you get an `Unknown model or provider` error, Ollama isn't running or the model
+isn't installed.
 
 Next, [open the run in the dashboard](analysis.md#launch-the-dashboard) or read
 the [evaluation guide](evaluation.md) to write your own cases.

@@ -49,7 +49,7 @@ the way a tag can. `uv.lock` records the same commit; keep both files consistent
    - `src/conductor_eval/analysis.py` and `chord_analysis.py`: note, duration,
      interval and scale helpers used by the optional dashboard.
    - Model names in `docs/evaluation.md` examples and the evaluator's guarded
-     direct run. Eval silently skips names missing from Core's catalog.
+     direct run. A name Core has removed makes the run fail.
    - Tests importing Core types or encoding the adapter, artifact, error, model
      metadata, and package-boundary contracts.
 
