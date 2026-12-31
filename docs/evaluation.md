@@ -91,10 +91,10 @@ Provider names and `"all"` can start many paid requests, so prefer a list.
 **OpenRouter isn't supported.** Core can generate with OpenRouter models, but Eval
 can't run them. `"all"` leaves them out, and naming one doesn't select it.
 
-!!! warning "Unknown names in a list are skipped"
-    A misspelled or uninstalled model is dropped without an error or log line,
-    and a run where nothing matches finishes with zero generations. `models` in
-    `config.json` lists what was actually used.
+A misspelled or uninstalled model name raises a `ValueError` that lists every
+unknown name, before any request is sent. Local models need Ollama running and
+the full installed name, such as `llama3.2:1b`. `models="ollama"` is different:
+if Ollama isn't running or has no models, the run finishes with zero generations.
 
 ### Temperature
 

@@ -6,6 +6,13 @@
   `Evaluator.evaluate(cases=...)`. Each case specifies its prompt, checks
   and optional scales. Eval no longer accepts shared prompts, tests or
   parameters, or infers duration from the prompt.
+- **Breaking behavior change.** An unknown name in a `models` list raises a
+  `ValueError` before any request is sent. Eval used to skip it silently, so a
+  misspelled model could go missing from the results. A single `models` string
+  already raised an error.
+- **More paid requests in the guarded direct run.** It names two Gemini models
+  that Core no longer has, so they never ran. It now uses `gemini-3.8-flash` and
+  `gemini-4-carbon`.
 - **Breaking saved format.** Run configurations and individual results
   require `schema_version` 1. Existing files remain untouched. The dashboard
   rejects older or unsupported formats.

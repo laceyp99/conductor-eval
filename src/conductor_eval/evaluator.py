@@ -352,8 +352,7 @@ class Evaluator:
             cases: Named prompts with explicit expectations and optional scales.
             roots: List of root notes to test (e.g., ["C", "D", "F#"]).
             models: "all", a provider ("openai", "anthropic", "google" or "ollama"),
-                one model name, or a list of model names. Names in a list that
-                match no known model are skipped.
+                one model name, or a list of model names.
             run_name: Name for this evaluation run (used in output directory). Required.
             test_reasoning: If True, test all thinking modes and effort levels for compatible models.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
@@ -372,7 +371,7 @@ class Evaluator:
 
         Raises:
             ValueError: If run_name is not provided, cases are invalid, models
-                is a string that matches nothing, max_cloud_concurrency is not a
+                names an unknown model or provider, max_cloud_concurrency is not a
                 positive integer, prompt_override is blank, batch_size is outside
                 2 to 8, or ollama_num_ctx is zero or negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
@@ -567,8 +566,12 @@ class Evaluator:
 
         Returns:
             list: List of (provider, model_name) tuples
+
+        Raises:
+            ValueError: If any name is not in Core's catalog or installed in Ollama.
         """
         resolved = []
+        unknown = []
 
         if isinstance(models, str):
             models_lower = models.lower()
@@ -612,14 +615,22 @@ class Evaluator:
                 if provider:
                     resolved.append((provider, models))
                 else:
-                    raise ValueError(f"Unknown model or provider: {models}")
+                    unknown.append(models)
 
         elif isinstance(models, list):
             for model in models:
                 provider = self._get_provider(model)
                 if provider:
                     resolved.append((provider, model))
+                else:
+                    unknown.append(model)
 
+        if unknown:
+            raise ValueError(
+                f"Unknown model or provider: {', '.join(map(repr, unknown))}. Local "
+                "models need a running Ollama server and their full installed name, "
+                "such as 'llama3.2:1b'."
+            )
         return resolved
 
     @staticmethod
@@ -1604,8 +1615,8 @@ def main() -> None:
             "gpt-5.5",
             "gpt-5.4",
             "gpt-5.4-mini",
-            "gemini-3.5-flash",
-            "gemini-3.1-pro",
+            "gemini-3.8-flash",
+            "gemini-4-carbon",
             "gemini-3.1-flash-lite",
             "claude-sonnet-4-6",
             "claude-opus-4-6",
