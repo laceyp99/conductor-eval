@@ -24,6 +24,8 @@
   cost or latency directly with runs made on the earlier version.
 - `models="all"` and `models="anthropic"` now include Claude Opus 5.6 and
   Claude Sonnet 5.6, which adds paid requests to those runs.
+- Exit with a message when the dashboard asks for a run and input is closed, as in
+  a script or CI job. It used to repeat the question forever.
 - Keep the messages, cost and `loop.json` of a loop that Core generates but
   can't save. In a variation batch, still score the loops that were saved.
 - Try four local block-triad tasks with `scripts/chord_progression_eval.py`.
