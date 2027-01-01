@@ -77,6 +77,31 @@ def test_unknown_names_in_a_model_list_stop_the_run(monkeypatch, tmp_path):
     assert "'local:1b'" not in str(exc_info.value)
 
 
+def test_cloud_models_resolve_by_group_or_exact_catalog_name(monkeypatch):
+    monkeypatch.setattr(
+        Evaluator, "_discover_ollama_models", staticmethod(lambda: ["local:1b"])
+    )
+    catalog = get_model_info()["models"]
+    evaluator = Evaluator()
+
+    def resolve(models):
+        return evaluator._resolve_models(models, logging.getLogger())
+
+    # A provider that Core adds must be added to Eval too.
+    assert sorted(resolve("all")) == sorted(
+        [(provider, model) for provider in catalog for model in catalog[provider]]
+        + [("Ollama", "local:1b")]
+    )
+    assert resolve("openrouter") == [
+        ("OpenRouter", model) for model in catalog["OpenRouter"]
+    ]
+
+    name = next(iter(catalog["OpenRouter"]))
+    assert resolve([name, "local:1b"]) == [("OpenRouter", name), ("Ollama", "local:1b")]
+    with pytest.raises(ValueError, match="full catalog name"):
+        resolve([name.split("/")[1]])
+
+
 def test_direct_run_names_only_models_core_knows(monkeypatch):
     monkeypatch.setattr(evaluator_module, "confirm_direct_evaluation", lambda: True)
     monkeypatch.setattr(Evaluator, "_discover_ollama_models", staticmethod(list))
@@ -368,7 +393,7 @@ def test_failed_evaluation_retains_and_closes_its_run_log(monkeypatch, tmp_path)
 
 
 # Cloud and Ollama tasks reach _run_single through different batch runners.
-@pytest.mark.parametrize("provider", ["Ollama", "OpenAI"])
+@pytest.mark.parametrize("provider", ["Ollama", "OpenAI", "OpenRouter"])
 def test_prompt_override_reaches_core_and_is_recorded(monkeypatch, tmp_path, provider):
     evaluator = Evaluator(output_dir=tmp_path / "evaluations")
     override = "You write tiny loops."

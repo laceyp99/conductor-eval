@@ -81,15 +81,16 @@ an arpeggiator using only quarter notes.
 
 | `models` value | What runs |
 |-------|-------------|
-| `"all"` (the default) | Every OpenAI, Anthropic and Google model in Core's catalog, plus every local Ollama model |
-| `"openai"`, `"anthropic"`, `"google"` | Every model in Core's catalog from that provider |
+| `"all"` (the default) | Every OpenAI, Anthropic, Google and OpenRouter model in Core's catalog, plus every local Ollama model |
+| `"openai"`, `"anthropic"`, `"google"`, `"openrouter"` | Every model in Core's catalog from that provider |
 | `"ollama"` | Every local Ollama model |
-| `["gpt-5.4", "claude-sonnet-4-6"]` | Only the models you name |
+| `["gpt-5.4", "qwen/qwen4-max"]` | Only the models you name |
 
 Provider names and `"all"` can start many paid requests, so prefer a list.
 
-**OpenRouter isn't supported.** Core can generate with OpenRouter models, but Eval
-can't run them. `"all"` leaves them out, and naming one doesn't select it.
+OpenRouter models need their full name from Core's catalog, including the part
+before the slash: `qwen/qwen4-max`, not `qwen4-max`. Only models in the catalog
+work, not everything OpenRouter offers.
 
 A misspelled or uninstalled model name raises a `ValueError` that lists every
 unknown name, before any request is sent. Local models need Ollama running and

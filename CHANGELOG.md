@@ -10,6 +10,9 @@
   `ValueError` before any request is sent. Eval used to skip it silently, so a
   misspelled model could go missing from the results. A single `models` string
   already raised an error.
+- **More paid requests in `models="all"`.** It now includes the OpenRouter models
+  in Core's catalog. Use `models="openrouter"` for only those, or name one in
+  full, such as `qwen/qwen4-max`. They need `OPENROUTER_API_KEY`.
 - **More paid requests in the guarded direct run.** It names two Gemini models
   that Core no longer has, so they never ran. It now uses `gemini-3.8-flash` and
   `gemini-4-neon`.

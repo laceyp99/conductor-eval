@@ -8,9 +8,9 @@
 - At least one model source:
     - a running [Ollama](https://ollama.com/) server for free local models. Set
       `OLLAMA_API_HOST_ADDRESS` if it isn't at `http://localhost:11434`.
-    - or a cloud API key in the `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
-      `GEMINI_API_KEY` environment variable. Cloud requests cost money.
-      Eval [doesn't support OpenRouter](evaluation.md#model-selection).
+    - or a cloud API key in the `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+      `GEMINI_API_KEY` or `OPENROUTER_API_KEY` environment variable. Cloud
+      requests cost money.
 
 ## Installation
 
@@ -73,8 +73,8 @@ uv run --locked --all-extras python first_eval.py
 ```
 
 !!! warning "Always pass `models`"
-    Without it, Eval runs every OpenAI, Anthropic and Google model in Core's
-    catalog as well as your local ones, and the cloud requests cost money.
+    Without it, Eval runs every OpenAI, Anthropic, Google and OpenRouter model in
+    Core's catalog as well as your local ones, and the cloud requests cost money.
 
 If you get an `Unknown model or provider` error, Ollama isn't running or the model
 isn't installed.
