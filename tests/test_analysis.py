@@ -1,3 +1,4 @@
+import io
 import json
 from html import unescape
 
@@ -28,6 +29,7 @@ from conductor_eval.analysis import (
     compute_text_positions,
     create_app,
     load_run,
+    select_run_interactive,
 )
 
 
@@ -966,3 +968,21 @@ def test_model_variant_order_has_deterministic_fallbacks():
         "alpha (turbo)",
         "beta",
     ]
+
+
+def test_run_picker_retries_typos_but_exits_when_input_is_closed(
+    tmp_path, monkeypatch, capsys
+):
+    run = tmp_path / "20261231_120000_demo"
+    run.mkdir()
+    (run / "config.json").write_text(json.dumps({"run_name": "demo"}))
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("oops\n9\n1\n"))
+    assert select_run_interactive(tmp_path) == run
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as stopped:
+        select_run_interactive(tmp_path)
+
+    assert stopped.value.code == 1
+    assert "No run selected" in capsys.readouterr().out

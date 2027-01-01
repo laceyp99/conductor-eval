@@ -738,7 +738,11 @@ def select_run_interactive(base_dir=None):
             if 0 <= idx < len(runs):
                 return runs[idx]
             print(f"Please enter a number between 1 and {len(runs)}")
-        except (ValueError, EOFError):  # noqa: PERF203 - retrying user input requires this loop
+        except EOFError:  # noqa: PERF203 - retrying user input requires this loop
+            # Input is closed, so every retry would fail the same way.
+            print("\nNo run selected. Pass a run name or folder to skip this prompt.")
+            sys.exit(1)
+        except ValueError:
             print("Invalid input. Please enter a number.")
 
 
