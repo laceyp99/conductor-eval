@@ -29,10 +29,13 @@
   `config.json` and `summary.json`. The commit is `null` when it is unknown,
   such as for a local editable install or a Core copy on `PYTHONPATH`; don't use
   those runs as baselines.
-- **Results may change.** Update Conductor Core from v0.22.0 to v0.27.0. Its
+- **Results may change.** Update Conductor Core from v0.22.0 to v0.30.2. Its
   default loop and variation prompts now cover seventh and rolled chords, and
-  Claude requests enforce the output structure. Don't compare pass rates,
-  cost or latency directly with runs made on the earlier version.
+  Claude requests enforce the output structure. Claude Sonnet 4.6, Opus 4.6,
+  Opus 4.5 and Haiku 4.5 no longer receive a temperature, so their loops vary more
+  between runs. A Claude reply that sends nothing for 5 minutes now fails. Don't
+  compare pass rates, cost or latency directly with runs made on the earlier
+  version.
 - `models="all"` and `models="anthropic"` now include Claude Opus 5.6 and
   Claude Sonnet 5.6, which adds paid requests to those runs.
 - Exit with a message when the dashboard asks for a run and input is closed, as in
