@@ -40,14 +40,16 @@ the way a tag can. `uv.lock` records the same commit; keep both files consistent
 4. Inventory current Core usage with a repository search such as
    `rg "conductor_core|LoopGenerationEngine" src tests`. At minimum, assess:
 
-   - `src/conductor_eval/evaluator.py`: `EngineConfig`, `GenerationRequest`,
-     `LoopGenerationEngine`, generation-result fields (`midi_path`, `messages`,
-     `cost`), `ProviderRateLimitError`, `DURATION_KEYWORDS`, `get_model_info`, and
-     the Ollama provider metadata API.
+   - `src/conductor_eval/evaluator.py`: the engine, its request, result and
+     failure types (`midi_path`, `messages`, `cost`), variation batches,
+     `ProviderRateLimitError`, `get_model_info`, the Ollama model list, and the
+     install metadata read for `core_version` and `core_commit`.
    - `src/conductor_eval/checks.py`: scale, duration, and pitch/interval constants
      and helpers imported from `conductor_core.music`.
-   - `src/conductor_eval/analysis.py`: note, duration, and interval display helpers
-     used by the optional dashboard.
+   - `src/conductor_eval/analysis.py` and `chord_analysis.py`: note, duration,
+     interval and scale helpers used by the optional dashboard.
+   - Model names in `docs/evaluation.md` examples and the evaluator's guarded
+     direct run. Eval silently skips names missing from Core's catalog.
    - Tests importing Core types or encoding the adapter, artifact, error, model
      metadata, and package-boundary contracts.
 
@@ -75,7 +77,7 @@ the way a tag can. `uv.lock` records the same commit; keep both files consistent
    uv run --locked --all-extras ruff check .
    uv run --locked --all-extras pytest -q
    uv build
-   uv run --group docs mkdocs build --strict
+   uv run --locked --group docs mkdocs build --strict
    ```
 
    During iteration, prioritize adapter/evaluator, deterministic-check, analysis,

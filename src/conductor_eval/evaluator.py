@@ -226,6 +226,9 @@ def confirm_direct_evaluation(input_func=None) -> bool:
     """
     Confirm before running the expensive direct-execution evaluation.
 
+    Args:
+        input_func: Reads the reply. Defaults to ``input``; EOF counts as a refusal.
+
     Returns:
         bool: True when the exact confirmation phrase is entered.
     """
@@ -348,7 +351,9 @@ class Evaluator:
         Args:
             cases: Named prompts with explicit expectations and optional scales.
             roots: List of root notes to test (e.g., ["C", "D", "F#"]).
-            models: "all" | provider name ("openai", "ollama", etc.) | list of model names.
+            models: "all", a provider ("openai", "anthropic", "google" or "ollama"),
+                one model name, or a list of model names. Names in a list that
+                match no known model are skipped.
             run_name: Name for this evaluation run (used in output directory). Required.
             test_reasoning: If True, test all thinking modes and effort levels for compatible models.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
@@ -366,9 +371,10 @@ class Evaluator:
             dict: Summary of evaluation results.
 
         Raises:
-            ValueError: If run_name is not provided, prompt_override is blank,
-                batch_size is outside 2 to 8, or ollama_num_ctx is zero or
-                negative.
+            ValueError: If run_name is not provided, cases are invalid, models
+                is a string that matches nothing, max_cloud_concurrency is not a
+                positive integer, prompt_override is blank, batch_size is outside
+                2 to 8, or ollama_num_ctx is zero or negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
             RuntimeError: If the installed conductor-core version can't be read.
         """
@@ -557,7 +563,7 @@ class Evaluator:
         Resolve model specification to (provider, model_name) tuples.
 
         Args:
-            models: "all" | provider name | list of model names
+            models: "all" | provider name | model name | list of model names
 
         Returns:
             list: List of (provider, model_name) tuples
@@ -567,7 +573,7 @@ class Evaluator:
         if isinstance(models, str):
             models_lower = models.lower()
             if models_lower == "all":
-                # All cloud models from model_list.json
+                # OpenAI, Anthropic and Google models from Core's catalog
                 for provider in ["OpenAI", "Anthropic", "Google"]:
                     if provider in self.model_info["models"]:
                         resolved.extend(
@@ -753,7 +759,7 @@ class Evaluator:
         effort_options = capabilities.get("effort_options", [])
 
         if test_reasoning and supports_thinking:
-            # For OpenAI reasoning models (o-series), only effort levels matter.
+            # Models with effort levels run once per level.
             if (provider == "OpenAI" and supports_thinking) or (
                 provider in ["Anthropic", "Google"] and effort_options
             ):
@@ -826,6 +832,9 @@ class Evaluator:
         Args:
             tasks: List of task dictionaries
             run_path: Path to save results
+            logger: Run logger for task failures
+            max_cloud_concurrency: Maximum simultaneous tasks per provider
+            prompt_override: Optional system prompt passed to Core
 
         Returns:
             list: List of result dictionaries
@@ -863,7 +872,7 @@ class Evaluator:
             # Create all async tasks
             async_tasks = [run_single_task(t) for t in tasks]
 
-            # Run with gathering and update progress
+            # Refresh the table as each task finishes
             for coro in asyncio.as_completed(async_tasks):
                 results.extend(await coro)
 
@@ -945,6 +954,8 @@ class Evaluator:
         Args:
             tasks: List of task dictionaries
             run_path: Path to save results
+            logger: Run logger for task failures
+            prompt_override: Optional system prompt passed to Core
 
         Returns:
             list: List of result dictionaries
@@ -1114,6 +1125,8 @@ class Evaluator:
         Args:
             task: Task dictionary with all parameters
             run_path: Path to save results
+            logger: Run logger for task failures
+            prompt_override: Optional system prompt passed to Core
 
         Returns:
             dict: Result dictionary
@@ -1544,7 +1557,10 @@ class Evaluator:
 
     @staticmethod
     def _task_fingerprint(task: dict) -> str:
-        """Return a stable digest for all task inputs that affect artifacts."""
+        """Return a stable digest of the per-task inputs.
+
+        Run-wide settings, such as temperature, are recorded in config.json.
+        """
         task_inputs = {
             key: task.get(key)
             for key in (

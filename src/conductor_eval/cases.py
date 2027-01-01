@@ -83,7 +83,7 @@ class EvaluationCase:
 
     @property
     def tests(self) -> list[str]:
-        """Run the mandatory scale check once, followed by named checks."""
+        """Name the checks to run: the mandatory scale check, then the others."""
         return ["scale", *(name for name in self.test_params if name != "scale")]
 
 
