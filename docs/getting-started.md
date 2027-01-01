@@ -84,7 +84,7 @@ the [evaluation guide](evaluation.md) to write your own cases.
 
 ### Example scripts
 
-Both use local models only:
+Two use local models only:
 
 - `scripts/chord_progression_eval.py`: two major and two minor block-triad
   progressions in C. Four loops with `llama3.2:1b`.
@@ -95,15 +95,14 @@ Both use local models only:
 uv run --locked --all-extras python scripts/chord_progression_eval.py
 ```
 
-### Direct Script Safeguard
-
-Running `python -m conductor_eval.evaluator` starts a broad example that makes
-several hundred paid requests across cloud providers and writes to `runs/` in
-the current directory.
+The third, `scripts/cloud_eval.py`, compares cloud models at every reasoning
+setting. **It costs money**: as written, it makes about 1,000 paid requests. Edit
+its models, cases and roots before you run it.
 
 It asks for the exact phrase `RUN CLOUD EVALUATION` first. Any other input,
 including just pressing Enter, stops it before it creates files or calls a
-provider.
+provider. To protect your own paid scripts the same way, call
+`conductor_eval.confirm_direct_evaluation()` and stop if it returns `False`.
 
 ## Data Directory
 
