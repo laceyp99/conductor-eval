@@ -34,8 +34,7 @@ def scale_test(midi, root, scale):
     Args:
         midi (MidiFile): The MIDI file to check.
         root (str): The root note (e.g., "C", "D#", etc.).
-        scale (str): A Core scale name, case-insensitive: "major", "minor",
-            "harmonic minor" or "melodic minor".
+        scale (str): A Core scale name, case-insensitive: "major" or "minor".
 
     Returns:
         dict: A dictionary containing the total number of notes, number of correct notes,

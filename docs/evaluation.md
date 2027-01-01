@@ -100,8 +100,8 @@ if Ollama isn't running or has no models, the run finishes with zero generations
 ### Temperature
 
 `Evaluator(temperature=...)` applies to the whole run. Some models don't accept a
-temperature, or need a fixed one while thinking, and Core then leaves yours out
-or replaces it. `config.json` still records the value you asked for.
+temperature, including every Claude model, and Core then leaves yours out.
+`config.json` still records the value you asked for.
 
 ### Testing Reasoning Settings
 
@@ -230,7 +230,8 @@ results = evaluator.evaluate(
 - Every batch records `batch_size` results. If Core can't save one loop, that
   loop records a `generation_error` and the saved loops are still scored. If
   the request fails or returns the wrong number of loops, every result fails. A
-  wrong-count batch still keeps its messages and cost.
+  wrong-count batch still keeps its messages and cost, and any loops Core saved
+  stay in `core_artifacts/`.
 - Each loop records an equal share of the batch's `attempt_latency` and cost, so
   run totals count each batch once. Saved loops also record the whole batch's
   `api_latency`, which is what average latency uses; failed ones leave it `null`.
@@ -338,8 +339,8 @@ The examples below are shortened. Real files contain more fields.
     "timestamp": "20260207_143022_123456",
     "run_id": "20260207_143022_123456_my_first_eval-<hash>_<id>",
     "schema_version": 1,
-    "core_version": "0.27.0",
-    "core_commit": "8c6ae0427f52c5accb4db1218e35d436efd78706",
+    "core_version": "0.30.2",
+    "core_commit": "851db51408f9413c304a8b6d038836cbfbbdf772",
     "cases": [{
         "name": "Quarter notes",
         "prompt": "an arpeggiator using only quarter notes",

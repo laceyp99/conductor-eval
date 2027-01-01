@@ -14,11 +14,6 @@ from conductor_core.errors import ProviderRateLimitError
 from conductor_core.models import Loop
 from conductor_core.music import get_model_info
 from conductor_core.storage import FilesystemArtifactStore
-from conductor_core.variations import (
-    VariationBatchMetadata,
-    VariationBatchResult,
-    VariationDiagnostic,
-)
 from mido import Message, MidiFile
 
 import conductor_eval.evaluator as evaluator_module
@@ -1432,7 +1427,9 @@ def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
         metadata=SimpleNamespace(
             messages=[{"role": "assistant", "content": "batch"}], cost=0.2
         ),
-        diagnostic=None,
+        requested_count=2,
+        received_count=2,
+        diagnostics=(),
     )
     engine = RecordingEngine(batch)
     adapter = EvalEngineAdapter(tmp_path / "core-artifacts", engine=engine)
@@ -1467,43 +1464,6 @@ def test_eval_engine_adapter_returns_each_loop_of_a_variation_batch(tmp_path):
     assert [loop for _, loop in loops] == ["loop 0", "loop 1"]
     assert messages == batch.metadata.messages
     assert cost == 0.2
-
-
-def test_eval_engine_adapter_keeps_cost_and_messages_of_a_failed_batch(tmp_path):
-    messages = [{"role": "assistant", "content": "two loops"}]
-    batch = VariationBatchResult(
-        metadata=VariationBatchMetadata(
-            batch_id="batch",
-            model="local-test",
-            provider="Ollama",
-            requested_count=3,
-            received_count=2,
-            messages=messages,
-            cost=0.06,
-        ),
-        diagnostic=VariationDiagnostic(
-            code="wrong_count",
-            message="Provider returned 2 variations; expected 3.",
-        ),
-    )
-    adapter = EvalEngineAdapter(tmp_path, engine=RecordingEngine(batch))
-
-    with pytest.raises(
-        evaluator_module.VariationBatchError, match="returned 2 variations"
-    ) as raised:
-        adapter.generate_variations(
-            description="warm chords",
-            key="D",
-            scale="minor",
-            model="local-test",
-            provider="Ollama",
-            count=3,
-            temperature=0.0,
-            use_thinking=False,
-            effort=None,
-        )
-    assert raised.value.messages == messages
-    assert raised.value.cost == 0.06
 
 
 def _run_batch_evaluation(monkeypatch, tmp_path, adapter_class, batch_size=3):
@@ -1711,6 +1671,31 @@ def test_unsaved_batch_loops_do_not_discard_saved_ones(monkeypatch, tmp_path, un
         assert (result_dir / "loop.mid").exists() is not failed
     log = (run_path / "run.log").read_text("utf-8")
     assert log.count("See error in this task's test_results.json") == len(unsaved)
+
+
+@pytest.mark.parametrize("received", [0, 2, 4])
+def test_wrong_count_batch_fails_every_requested_loop(monkeypatch, tmp_path, received):
+    messages = [{"role": "assistant", "content": "batch"}]
+    monkeypatch.setattr(
+        "conductor_core.engine.routing.generate_variations",
+        lambda **kwargs: SimpleNamespace(
+            variations=(_core_loop(),) * received,
+            messages=messages,
+            usage=None,
+            cost=0.3,
+            provider="Ollama",
+        ),
+    )
+
+    run_path, results = _run_batch_evaluation(monkeypatch, tmp_path, EvalEngineAdapter)
+
+    assert [result["batch"]["index"] for result in results] == [0, 1, 2]
+    for result in results:
+        assert result["tests"]["overall_status"] == "generation_error"
+        assert f"returned {received} variations; expected 3" in result["error"]
+        assert result["metrics"]["cost"] == pytest.approx(0.1)
+        saved = run_path / "results" / result["task_id"] / "messages.json"
+        assert json.loads(saved.read_text("utf-8")) == messages
 
 
 @pytest.mark.parametrize("batch_size", [1, 9])

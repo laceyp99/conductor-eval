@@ -76,7 +76,7 @@ class UnsavedLoopError(RuntimeError):
 
 
 class VariationBatchError(RuntimeError):
-    """Core returned a variation batch without loops because the count was wrong.
+    """The provider returned the wrong number of loops for a variation batch.
 
     The request still ran, so this keeps its messages and cost for the record.
     """
@@ -170,7 +170,7 @@ class EvalEngineAdapter:
         Returns each loop's MIDI and JSON in provider order, the batch messages,
         and the batch cost. A loop Core could not save has an UnsavedLoopError in
         place of its MIDI. Raises VariationBatchError when the provider returned
-        the wrong number of variations, because Core keeps no loops from it.
+        the wrong number of variations, even though Core saves the loops it can use.
         """
         batch = self.engine.generate_variations(
             VariationGenerationRequest(
@@ -188,8 +188,9 @@ class EvalEngineAdapter:
             )
         )
         messages, cost = batch.metadata.messages, batch.metadata.cost
-        if not batch.items and not batch.failures:
-            detail = batch.diagnostic.message if batch.diagnostic else batch.status
+        # Core can call a batch with extra loops complete, so compare the counts.
+        if batch.received_count != batch.requested_count:
+            detail = " ".join(item.message for item in batch.diagnostics)
             raise VariationBatchError(detail, messages, cost)
         loops: dict[int, tuple[MidiFile | UnsavedLoopError, Loop]] = {
             item.index: (MidiFile(item.generation.midi_path), item.loop)
