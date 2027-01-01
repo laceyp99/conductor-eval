@@ -6,6 +6,14 @@
   `Evaluator.evaluate(cases=...)`. Each case specifies its prompt, checks
   and optional scales. Eval no longer accepts shared prompts, tests or
   parameters, or infers duration from the prompt.
+- **Breaking behavior change.** An unknown name in a `models` list raises a
+  `ValueError` before any request is sent. Eval used to skip it silently, so a
+  misspelled model could go missing from the results. A single `models` string
+  already raised an error.
+- **Breaking behavior change.** The paid cloud comparison moved from
+  `python -m conductor_eval.evaluator` to `scripts/cloud_eval.py`. It still asks
+  for confirmation. It now compares current models, makes more paid requests and
+  saves to Eval's data directory instead of `runs/`.
 - **Breaking saved format.** Run configurations and individual results
   require `schema_version` 1. Existing files remain untouched. The dashboard
   rejects older or unsupported formats.

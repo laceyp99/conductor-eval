@@ -224,7 +224,7 @@ def _get_core_build() -> tuple[str, str | None]:
 
 def confirm_direct_evaluation(input_func=None) -> bool:
     """
-    Confirm before running the expensive direct-execution evaluation.
+    Confirm before a script starts a broad paid evaluation.
 
     Args:
         input_func: Reads the reply. Defaults to ``input``; EOF counts as a refusal.
@@ -236,7 +236,7 @@ def confirm_direct_evaluation(input_func=None) -> bool:
         input_func = input
 
     print(
-        "WARNING: This direct evaluator run starts a broad cloud evaluation "
+        "WARNING: This script starts a broad cloud evaluation "
         "across multiple paid providers."
     )
     print("It may be slow and may incur API costs.")
@@ -352,8 +352,7 @@ class Evaluator:
             cases: Named prompts with explicit expectations and optional scales.
             roots: List of root notes to test (e.g., ["C", "D", "F#"]).
             models: "all", a provider ("openai", "anthropic", "google" or "ollama"),
-                one model name, or a list of model names. Names in a list that
-                match no known model are skipped.
+                one model name, or a list of model names.
             run_name: Name for this evaluation run (used in output directory). Required.
             test_reasoning: If True, test all thinking modes and effort levels for compatible models.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
@@ -372,7 +371,7 @@ class Evaluator:
 
         Raises:
             ValueError: If run_name is not provided, cases are invalid, models
-                is a string that matches nothing, max_cloud_concurrency is not a
+                names an unknown model or provider, max_cloud_concurrency is not a
                 positive integer, prompt_override is blank, batch_size is outside
                 2 to 8, or ollama_num_ctx is zero or negative.
             TypeError: If batch_size or ollama_num_ctx is not an integer.
@@ -567,8 +566,12 @@ class Evaluator:
 
         Returns:
             list: List of (provider, model_name) tuples
+
+        Raises:
+            ValueError: If any name is not in Core's catalog or installed in Ollama.
         """
         resolved = []
+        unknown = []
 
         if isinstance(models, str):
             models_lower = models.lower()
@@ -612,14 +615,22 @@ class Evaluator:
                 if provider:
                     resolved.append((provider, models))
                 else:
-                    raise ValueError(f"Unknown model or provider: {models}")
+                    unknown.append(models)
 
         elif isinstance(models, list):
             for model in models:
                 provider = self._get_provider(model)
                 if provider:
                     resolved.append((provider, model))
+                else:
+                    unknown.append(model)
 
+        if unknown:
+            raise ValueError(
+                f"Unknown model or provider: {', '.join(map(repr, unknown))}. Local "
+                "models need a running Ollama server and their full installed name, "
+                "such as 'llama3.2:1b'."
+            )
         return resolved
 
     @staticmethod
@@ -1581,40 +1592,3 @@ class Evaluator:
             task_inputs, sort_keys=True, separators=(",", ":"), default=str
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def main() -> None:
-    """Run the guarded broad cloud-evaluation example."""
-
-    if not confirm_direct_evaluation():
-        raise SystemExit(1)
-
-    evaluator = Evaluator(output_dir="runs", temperature=0.0)
-    evaluator.evaluate(
-        cases=[
-            EvaluationCase(
-                name=f"{duration} arp",
-                prompt=f"An arpeggiator in only {duration} notes",
-                test_params={"duration": {"duration": duration}},
-            )
-            for duration in ("quarter", "eighth", "sixteenth")
-        ],
-        roots=["C", "A", "F#", "Eb"],
-        models=[
-            "gpt-5.5",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gemini-3.5-flash",
-            "gemini-3.1-pro",
-            "gemini-3.1-flash-lite",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6",
-            "claude-opus-4-5",
-        ],
-        run_name="top cloud models",
-        test_reasoning=True,
-    )
-
-
-if __name__ == "__main__":
-    main()
