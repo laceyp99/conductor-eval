@@ -47,7 +47,7 @@ uv run --locked --group docs mkdocs build --strict
 - `src/conductor_eval/paths.py`: data and output paths.
 - `src/conductor_eval/analysis.py`: optional dashboard and exports.
 - `src/conductor_eval/chord_analysis.py`: the dashboard's Chord Analysis tab.
-- `scripts/`: small local-model examples.
+- `scripts/`: runnable evaluations to edit: two local, one paid.
 - `tests/`: evaluator, checks, paths, boundaries, analysis, and safeguards.
 
 Generation must continue to go through the public `LoopGenerationEngine`.

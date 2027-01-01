@@ -48,8 +48,8 @@ the way a tag can. `uv.lock` records the same commit; keep both files consistent
      and helpers imported from `conductor_core.music`.
    - `src/conductor_eval/analysis.py` and `chord_analysis.py`: note, duration,
      interval and scale helpers used by the optional dashboard.
-   - Model names in `docs/evaluation.md` examples and the evaluator's guarded
-     direct run. A name Core has removed makes the run fail.
+   - Model names in `docs/evaluation.md` examples and `scripts/cloud_eval.py`.
+     A name Core has removed makes the run fail.
    - Tests importing Core types or encoding the adapter, artifact, error, model
      metadata, and package-boundary contracts.
 
@@ -82,8 +82,8 @@ the way a tag can. `uv.lock` records the same commit; keep both files consistent
 
    During iteration, prioritize adapter/evaluator, deterministic-check, analysis,
    package-boundary, and direct-run-guard tests. Preserve the exact confirmation
-   guard that prevents accidental broad paid evaluations. Do not run Eval's direct
-   entry point, live providers, or broad evaluations as migration validation.
+   guard that prevents accidental broad paid evaluations. Do not run
+   `scripts/cloud_eval.py`, live providers, or broad evaluations as migration validation.
 
 ## Report
 

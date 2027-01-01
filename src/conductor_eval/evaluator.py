@@ -224,7 +224,7 @@ def _get_core_build() -> tuple[str, str | None]:
 
 def confirm_direct_evaluation(input_func=None) -> bool:
     """
-    Confirm before running the expensive direct-execution evaluation.
+    Confirm before a script starts a broad paid evaluation.
 
     Args:
         input_func: Reads the reply. Defaults to ``input``; EOF counts as a refusal.
@@ -236,7 +236,7 @@ def confirm_direct_evaluation(input_func=None) -> bool:
         input_func = input
 
     print(
-        "WARNING: This direct evaluator run starts a broad cloud evaluation "
+        "WARNING: This script starts a broad cloud evaluation "
         "across multiple paid providers."
     )
     print("It may be slow and may incur API costs.")
@@ -1592,40 +1592,3 @@ class Evaluator:
             task_inputs, sort_keys=True, separators=(",", ":"), default=str
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def main() -> None:
-    """Run the guarded broad cloud-evaluation example."""
-
-    if not confirm_direct_evaluation():
-        raise SystemExit(1)
-
-    evaluator = Evaluator(output_dir="runs", temperature=0.0)
-    evaluator.evaluate(
-        cases=[
-            EvaluationCase(
-                name=f"{duration} arp",
-                prompt=f"An arpeggiator in only {duration} notes",
-                test_params={"duration": {"duration": duration}},
-            )
-            for duration in ("quarter", "eighth", "sixteenth")
-        ],
-        roots=["C", "A", "F#", "Eb"],
-        models=[
-            "gpt-5.5",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gemini-3.8-flash",
-            "gemini-4-neon",
-            "gemini-3.1-flash-lite",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6",
-            "claude-opus-4-5",
-        ],
-        run_name="top cloud models",
-        test_reasoning=True,
-    )
-
-
-if __name__ == "__main__":
-    main()
