@@ -50,6 +50,14 @@ from conductor_eval.paths import get_evaluations_dir
 
 DIRECT_EVALUATION_CONFIRMATION = "RUN CLOUD EVALUATION"
 
+# Providers in Core's model catalog. Ollama models are discovered instead.
+CLOUD_PROVIDERS: tuple[ProviderId, ...] = (
+    "OpenAI",
+    "Anthropic",
+    "Google",
+    "OpenRouter",
+)
+
 
 class UnsavedLoopError(RuntimeError):
     """Core generated a valid loop but could not convert or save it.
@@ -351,8 +359,10 @@ class Evaluator:
         Args:
             cases: Named prompts with explicit expectations and optional scales.
             roots: List of root notes to test (e.g., ["C", "D", "F#"]).
-            models: "all", a provider ("openai", "anthropic", "google" or "ollama"),
-                one model name, or a list of model names.
+            models: "all", a provider ("openai", "anthropic", "google",
+                "openrouter" or "ollama"), one model name, or a list of model
+                names. Cloud names must match Core's catalog exactly, such as
+                "qwen/qwen4-max" for an OpenRouter model.
             run_name: Name for this evaluation run (used in output directory). Required.
             test_reasoning: If True, test all thinking modes and effort levels for compatible models.
             max_cloud_concurrency: Maximum simultaneous requests to each cloud provider.
@@ -572,53 +582,21 @@ class Evaluator:
         """
         resolved = []
         unknown = []
+        group = models.lower() if isinstance(models, str) else None
 
-        if isinstance(models, str):
-            models_lower = models.lower()
-            if models_lower == "all":
-                # OpenAI, Anthropic and Google models from Core's catalog
-                for provider in ["OpenAI", "Anthropic", "Google"]:
-                    if provider in self.model_info["models"]:
-                        resolved.extend(
-                            (provider, model)
-                            for model in self.model_info["models"][provider]
-                        )
-                # All Ollama models
+        if group in {"all", "ollama", *map(str.lower, CLOUD_PROVIDERS)}:
+            for provider in CLOUD_PROVIDERS:
+                if group in ("all", provider.lower()):
+                    resolved.extend(
+                        (provider, model)
+                        for model in self.model_info["models"].get(provider, {})
+                    )
+            if group in ("all", "ollama"):
                 resolved.extend(
                     ("Ollama", model) for model in self._discover_ollama_models()
                 )
-
-            elif models_lower == "openai":
-                resolved.extend(
-                    ("OpenAI", model) for model in self.model_info["models"]["OpenAI"]
-                )
-
-            elif models_lower == "anthropic":
-                resolved.extend(
-                    ("Anthropic", model)
-                    for model in self.model_info["models"]["Anthropic"]
-                )
-
-            elif models_lower == "google":
-                resolved.extend(
-                    ("Google", model) for model in self.model_info["models"]["Google"]
-                )
-
-            elif models_lower == "ollama":
-                resolved.extend(
-                    ("Ollama", model) for model in self._discover_ollama_models()
-                )
-
-            else:
-                # Assume it's a single model name
-                provider = self._get_provider(models)
-                if provider:
-                    resolved.append((provider, models))
-                else:
-                    unknown.append(models)
-
-        elif isinstance(models, list):
-            for model in models:
+        else:
+            for model in [models] if isinstance(models, str) else models:
                 provider = self._get_provider(model)
                 if provider:
                     resolved.append((provider, model))
@@ -627,9 +605,10 @@ class Evaluator:
 
         if unknown:
             raise ValueError(
-                f"Unknown model or provider: {', '.join(map(repr, unknown))}. Local "
-                "models need a running Ollama server and their full installed name, "
-                "such as 'llama3.2:1b'."
+                f"Unknown model or provider: {', '.join(map(repr, unknown))}. "
+                "OpenRouter models need their full catalog name, such as "
+                "'qwen/qwen4-max'. Local models need a running Ollama server and "
+                "their full installed name, such as 'llama3.2:1b'."
             )
         return resolved
 
@@ -652,7 +631,7 @@ class Evaluator:
             str: Provider name or None if not found
         """
         # Check cloud providers first
-        for provider in ["OpenAI", "Anthropic", "Google"]:
+        for provider in CLOUD_PROVIDERS:
             if (
                 provider in self.model_info["models"]
                 and model in self.model_info["models"][provider]
@@ -674,7 +653,7 @@ class Evaluator:
         Returns:
             bool: True for cloud providers, False for Ollama
         """
-        return provider in ["OpenAI", "Anthropic", "Google"]
+        return provider in CLOUD_PROVIDERS
 
     def _get_model_capabilities(self, provider: str, model: str) -> dict:
         """
@@ -771,9 +750,7 @@ class Evaluator:
 
         if test_reasoning and supports_thinking:
             # Models with effort levels run once per level.
-            if (provider == "OpenAI" and supports_thinking) or (
-                provider in ["Anthropic", "Google"] and effort_options
-            ):
+            if effort_options:
                 variations.extend(
                     {
                         "use_thinking": True,
@@ -782,8 +759,8 @@ class Evaluator:
                     }
                     for effort in effort_options
                 )
-            # For Anthropic/Google with a reasoning toggle but no effort options.
-            elif provider in ["Anthropic", "Google"]:
+            # Models without effort levels can only turn thinking on or off.
+            else:
                 variations.append(
                     {
                         "use_thinking": False,
@@ -798,19 +775,9 @@ class Evaluator:
                         "name": "w_reasoning",
                     }
                 )
-            else:
-                variations.append(
-                    {
-                        "use_thinking": False,
-                        "effort": None,
-                        "name": "standard",
-                    }
-                )
         else:
             # No reasoning testing: use the default effort for effort-based models.
-            if (supports_thinking and provider == "OpenAI") or (
-                effort_options and provider in ["Anthropic", "Google"]
-            ):
+            if effort_options:
                 variations.append(
                     {
                         "use_thinking": True,

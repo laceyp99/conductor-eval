@@ -10,6 +10,9 @@
   `ValueError` before any request is sent. Eval used to skip it silently, so a
   misspelled model could go missing from the results. A single `models` string
   already raised an error.
+- **More paid requests in `models="all"`.** It now includes the OpenRouter models
+  in Core's catalog. Use `models="openrouter"` for only those, or name one in
+  full, such as `qwen/qwen4-max`. They need `OPENROUTER_API_KEY`.
 - **Breaking behavior change.** The paid cloud comparison moved from
   `python -m conductor_eval.evaluator` to `scripts/cloud_eval.py`. It still asks
   for confirmation. It now compares current models, makes more paid requests and
