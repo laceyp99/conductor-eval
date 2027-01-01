@@ -10,6 +10,7 @@
       `OLLAMA_API_HOST_ADDRESS` if it isn't at `http://localhost:11434`.
     - or a cloud API key in the `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
       `GEMINI_API_KEY` environment variable. Cloud requests cost money.
+      Eval [doesn't support OpenRouter](evaluation.md#model-selection).
 
 ## Installation
 

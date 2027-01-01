@@ -87,7 +87,9 @@ an arpeggiator using only quarter notes.
 | `["gpt-5.4", "claude-sonnet-4-6"]` | Only the models you name |
 
 Provider names and `"all"` can start many paid requests, so prefer a list.
-OpenRouter models are not supported.
+
+**OpenRouter isn't supported.** Core can generate with OpenRouter models, but Eval
+can't run them. `"all"` leaves them out, and naming one doesn't select it.
 
 A misspelled or uninstalled model name raises a `ValueError` that lists every
 unknown name, before any request is sent. Local models need Ollama running and
@@ -237,8 +239,9 @@ results = evaluator.evaluate(
 Pass `ollama_num_ctx` to set the context window, in tokens, for every Ollama
 model in the run. Cloud models ignore it. When unset, Ollama picks the window
 from the server's settings, the model and the GPU; it was 4096 tokens on a 12 GB
-GPU. A variation batch's system prompt and loops share that window, so a batch
-of 4 often runs out of it and fails as a `generation_error`.
+GPU. A variation batch's prompts and loops share that window. If they fill it,
+the whole batch fails as a `generation_error`. Loops with more notes need more
+tokens.
 
 ```python
 results = evaluator.evaluate(
@@ -251,10 +254,21 @@ results = evaluator.evaluate(
 )
 ```
 
-16384 fits a batch of 8, and small models such as qwen3.5:4b and gemma4:e4b stay
-fully on a 12 GB GPU at that size. Once a model no longer fits in VRAM, Ollama
-runs part of it on the CPU, which is much slower. Compare runs only at the same
-setting, because the window can change which batches complete.
+As a starting point, qwen3.5:4b, gemma4:e4b and nemotron-3.5-bolt:e4b behaved
+this way on a 12 GB GPU in December 2026, with reasoning off:
+
+| Batch and window | Sustained triads | Sixteenth-note arpeggio |
+| --- | --- | --- |
+| 4 loops at 4096 | Fit | Ran out |
+| 8 loops at 16384 | Fit | Fit |
+
+Reasoning uses the same window, so allow more room for it. A larger window
+doesn't make a model return the right number of loops.
+
+A larger window also needs more GPU memory. While the model is loaded, run
+`ollama ps` and check that `PROCESSOR` says `100% GPU`. Otherwise Ollama is
+running part of the model on the CPU, which is much slower. Compare runs only at
+the same setting, because the window can change which batches complete.
 
 ## While a run is in progress
 
