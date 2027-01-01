@@ -43,10 +43,14 @@ model, such as `gpt-5.4 (high)`.
 
 Pass rates count only [eligible loops](evaluation.md#overall-pass).
 
+The screenshots show mock data. The model names and scores are invented.
+
 ### Overview
 - Total generations, pass rate, best and worst model, total reported cost, and
   average latency of successful requests
 - Overall pass rate by model
+
+![Overview tab with summary cards above a bar chart of pass rate by model](assets/dashboard/overview.png)
 
 ### Model Performance
 - Duration adherence per model, for quarter- and eighth-note cases only
@@ -54,15 +58,21 @@ Pass rates count only [eligible loops](evaluation.md#overall-pass).
 - Monophony and polyphony pass rates per model
 - Model x root heatmap
 
+![Model Performance tab with duration, scale and texture bar charts and a model by root heatmap](assets/dashboard/model-performance.png)
+
 ### Root & Scale
 - Pass rate by root note
 - Major vs minor pass rate per root note
 - Model x root and scale heatmap
 
+![Root and Scale tab with pass rate by root note and a model by root and scale heatmap](assets/dashboard/root-scale.png)
+
 ### Chord Analysis
 
 This tab appears when a case includes a chord check. Polyphony alone
 doesn't qualify.
+
+![Top of the Chord Analysis tab with a table of chord scores per model and the progression grid in Sequence view](assets/dashboard/chord-analysis.png)
 
 - **Strict loops** shows how many [eligible loops](evaluation.md#overall-pass)
   passed every selected check, including scale.
@@ -85,9 +95,13 @@ once per failure category and can appear in several.
 - Latency distribution per model
 - Latency vs pass rate
 
+![Latency tab with box plots per model and a latency against pass rate scatter plot](assets/dashboard/latency.png)
+
 ### Cost
 - Total cost by model
 - Cost per generation vs pass rate
+
+![Cost tab with total cost by model and a cost against pass rate scatter plot](assets/dashboard/cost.png)
 
 ### Reasoning
 
@@ -99,6 +113,8 @@ This tab appears when the run used `test_reasoning=True`.
 - Cost-effectiveness: cost vs pass rate, with a line joining each model's
   effort levels
 
+![Reasoning tab with effort impact, the reasoning toggle comparison and cost-effectiveness](assets/dashboard/reasoning.png)
+
 ### Error Patterns
 - Generation failure rate per model
 - Most common incorrect pitch classes per model
@@ -108,6 +124,8 @@ This tab appears when the run used `test_reasoning=True`.
 
 The pitch and interval charts count loops, not notes. A loop that plays the same
 wrong pitch class ten times counts once.
+
+![Error Patterns tab with failure rate, incorrect pitch, interval and duration charts](assets/dashboard/error-patterns.png)
 
 ## Exporting
 

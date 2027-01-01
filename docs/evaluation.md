@@ -87,7 +87,9 @@ an arpeggiator using only quarter notes.
 | `["gpt-5.4", "claude-sonnet-4-6"]` | Only the models you name |
 
 Provider names and `"all"` can start many paid requests, so prefer a list.
-OpenRouter models are not supported.
+
+**OpenRouter isn't supported.** Core can generate with OpenRouter models, but Eval
+can't run them. `"all"` leaves them out, and naming one doesn't select it.
 
 !!! warning "Unknown names in a list are skipped"
     A misspelled or uninstalled model is dropped without an error or log line,
