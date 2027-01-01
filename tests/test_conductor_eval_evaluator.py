@@ -102,18 +102,6 @@ def test_cloud_models_resolve_by_group_or_exact_catalog_name(monkeypatch):
         resolve([name.split("/")[1]])
 
 
-def test_direct_run_names_only_models_core_knows(monkeypatch):
-    monkeypatch.setattr(evaluator_module, "confirm_direct_evaluation", lambda: True)
-    monkeypatch.setattr(Evaluator, "_discover_ollama_models", staticmethod(list))
-    requested = {}
-    monkeypatch.setattr(Evaluator, "evaluate", lambda self, **kw: requested.update(kw))
-
-    evaluator_module.main()
-
-    resolved = Evaluator()._resolve_models(requested["models"], logging.getLogger())
-    assert [model for _, model in resolved] == requested["models"]
-
-
 def test_ollama_discovery_returns_empty_when_unavailable(monkeypatch):
     def fail_discovery():
         raise RuntimeError("Ollama is unavailable")

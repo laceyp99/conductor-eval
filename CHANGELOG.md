@@ -13,9 +13,10 @@
 - **More paid requests in `models="all"`.** It now includes the OpenRouter models
   in Core's catalog. Use `models="openrouter"` for only those, or name one in
   full, such as `qwen/qwen4-max`. They need `OPENROUTER_API_KEY`.
-- **More paid requests in the guarded direct run.** It names two Gemini models
-  that Core no longer has, so they never ran. It now uses `gemini-3.8-flash` and
-  `gemini-4-neon`.
+- **Breaking behavior change.** The paid cloud comparison moved from
+  `python -m conductor_eval.evaluator` to `scripts/cloud_eval.py`. It still asks
+  for confirmation. It now compares current models, makes more paid requests and
+  saves to Eval's data directory instead of `runs/`.
 - **Breaking saved format.** Run configurations and individual results
   require `schema_version` 1. Existing files remain untouched. The dashboard
   rejects older or unsupported formats.
