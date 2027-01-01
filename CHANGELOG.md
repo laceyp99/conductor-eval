@@ -12,7 +12,7 @@
   already raised an error.
 - **More paid requests in the guarded direct run.** It names two Gemini models
   that Core no longer has, so they never ran. It now uses `gemini-3.8-flash` and
-  `gemini-4-carbon`.
+  `gemini-4-neon`.
 - **Breaking saved format.** Run configurations and individual results
   require `schema_version` 1. Existing files remain untouched. The dashboard
   rejects older or unsupported formats.

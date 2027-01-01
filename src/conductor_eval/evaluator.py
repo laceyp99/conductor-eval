@@ -1616,7 +1616,7 @@ def main() -> None:
             "gpt-5.4",
             "gpt-5.4-mini",
             "gemini-3.8-flash",
-            "gemini-4-carbon",
+            "gemini-4-neon",
             "gemini-3.1-flash-lite",
             "claude-sonnet-4-6",
             "claude-opus-4-6",
