@@ -39,8 +39,7 @@ def main() -> None:
         # Explicit local model names prevent an accidental broad or paid run.
         # Replace these values with model names installed in your Ollama setup.
         models=["llama3.2:1b", "granite4.1:3b"],
-        # The run name becomes part of evaluations/<timestamp>_<run_name>/
-        # beneath Eval's resolved data directory.
+        # The run name becomes part of the run directory's name.
         run_name="test_eval",
     )
 

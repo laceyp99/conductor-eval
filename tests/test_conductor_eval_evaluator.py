@@ -54,6 +54,29 @@ def test_ollama_discovery_returns_models(monkeypatch):
     assert Evaluator._discover_ollama_models() == ["llama3.2", "qwen3"]
 
 
+def test_unknown_names_in_a_model_list_stop_the_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "conductor_eval.evaluator.ollama_api.get_model_list", lambda: ["local:1b"]
+    )
+
+    def fail_generation(*args, **kwargs):
+        pytest.fail("a run with unknown models must not generate")
+
+    monkeypatch.setattr(EvalEngineAdapter, "generate", fail_generation)
+    known = next(iter(get_model_info()["models"]["OpenAI"]))
+
+    with pytest.raises(ValueError, match="'typo-1', 'typo-2'") as exc_info:
+        Evaluator(output_dir=tmp_path).evaluate(
+            cases=[EvaluationCase("Warm", "warm loop", {})],
+            roots=["C"],
+            models=[known, "typo-1", "local:1b", "typo-2"],
+            run_name="unknown",
+        )
+
+    assert known not in str(exc_info.value)
+    assert "'local:1b'" not in str(exc_info.value)
+
+
 def test_ollama_discovery_returns_empty_when_unavailable(monkeypatch):
     def fail_discovery():
         raise RuntimeError("Ollama is unavailable")

@@ -1,57 +1,54 @@
 # Getting started
 
-This page covers installation, the first evaluation, data locations, and the
-safeguards around direct execution.
+## Prerequisites
+
+- Python 3.11 or newer (3.12 is what CI tests)
+- [uv](https://docs.astral.sh/uv/) 0.11.16 or newer, or pip
+- Git, because `conductor-core` installs from its GitHub repository
+- At least one model source:
+    - a running [Ollama](https://ollama.com/) server for free local models. Set
+      `OLLAMA_API_HOST_ADDRESS` if it isn't at `http://localhost:11434`.
+    - or a cloud API key in the `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or
+      `GEMINI_API_KEY` environment variable. Cloud requests cost money.
+      Eval [doesn't support OpenRouter](evaluation.md#model-selection).
 
 ## Installation
 
-### Develop with uv
+### Install with uv
 
-Eval uses [uv](https://docs.astral.sh/uv/) 0.11.16 or newer for its primary
-development workflow. 
-
-From the `conductor-eval` project directory, create the
-locked environment with the dashboard and development extras:
+From the `conductor-eval` project directory, create the locked environment with
+the dashboard and development tools:
 
 ```powershell
 uv sync --locked --all-extras
 ```
 
-Run the project checks with:
-
-```powershell
-uv run --locked --all-extras ruff format --check .
-uv run --locked --all-extras ruff check .
-uv run --locked --all-extras pytest -q
-uv build
-```
-
-When intentionally updating dependencies, run `uv lock --upgrade`, review the
-lockfile diff, and rerun the checks. Do not edit `uv.lock` by hand.
+Contributors should continue with [Development](development.md) for the
+validation commands.
 
 ### Install with pip
 
-Eval remains a standard setuptools package for contributors and consumers who
-do not use uv. On Windows, use the virtual environment's interpreter explicitly:
+On Windows, use the virtual environment's interpreter explicitly:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[dashboard,dev,docs]"
+.\.venv\Scripts\python.exe -m pip install -e ".[dashboard,dev]"
 ```
 
-Use `.\.venv\Scripts\python.exe -m pip install .` instead for a non-editable
-base installation without the dashboard, development, or docs tools.
+For a base installation without the dashboard or development tools, replace the
+last line with `.\.venv\Scripts\python.exe -m pip install .`
 
-The uv lockfile does not constrain pip installations; pip resolves versions
-from the compatible ranges and pins declared in `pyproject.toml`.
+To add the documentation tools, run
+`.\.venv\Scripts\python.exe -m pip install --group docs` (needs pip 25.1 or newer).
 
-## Quick Start
+pip ignores `uv.lock` and resolves versions from `pyproject.toml`, so its
+environment can differ from the locked one.
 
-### Run an Evaluation
+## Run a first evaluation
 
-Start Ollama with `llama3.2:1b` installed. This example requests six loops
-across three roots and the two default scales.
+Start Ollama and run `ollama pull llama3.2:1b`. Then save this as
+`first_eval.py`. It requests six loops: three roots in two default scales.
 
 ```python
 from conductor_eval import EvaluationCase, Evaluator
@@ -71,73 +68,66 @@ results = evaluator.evaluate(
 )
 ```
 
-By default, Eval stores mutable data under
-`~/.conductor/eval/evaluations/`. This location is independent of the checkout,
-current working directory, virtual environment, and installed package path.
+```powershell
+uv run --locked --all-extras python first_eval.py
+```
 
-### Direct Script Safeguard
+!!! warning "Always pass `models`"
+    Without it, Eval runs every OpenAI, Anthropic and Google model in Core's
+    catalog as well as your local ones, and the cloud requests cost money.
 
-Running `uv run --locked --all-extras python -m conductor_eval.evaluator`
-directly is guarded because the
-example in that file starts a broad cloud evaluation across multiple paid
-providers. 
+If you get an `Unknown model or provider` error, Ollama isn't running or the model
+isn't installed.
 
-The script prints a warning and requires the exact confirmation
-phrase `RUN CLOUD EVALUATION` before it creates an `Evaluator` or starts any
-provider calls. Pressing Enter, sending no input, or typing anything else aborts the script
-without creating evaluation outputs. 
+Next, [open the run in the dashboard](analysis.md#launch-the-dashboard) or read
+the [evaluation guide](evaluation.md) to write your own cases.
 
-For a local chord example, run four single-loop tasks with the same Ollama
-model. The script tests two major and two minor block-triad progressions in C.
+### Example scripts
+
+Two use local models only:
+
+- `scripts/chord_progression_eval.py`: two major and two minor block-triad
+  progressions in C. Four loops with `llama3.2:1b`.
+- `scripts/test_eval.py`: a template to edit for your own settings. Eight loops
+  with `llama3.2:1b` and `granite4.1:3b`.
 
 ```powershell
 uv run --locked --all-extras python scripts/chord_progression_eval.py
 ```
 
-### Data Directory
+The third, `scripts/cloud_eval.py`, compares cloud models at every reasoning
+setting. **It costs money**: as written, it makes about 1,000 paid requests. Edit
+its models, cases and roots before you run it.
 
-Conductor projects share `~/.conductor` as their default suite root. Eval owns
-the stable `eval` project directory beneath that root:
+It asks for the exact phrase `RUN CLOUD EVALUATION` first. Any other input,
+including just pressing Enter, stops it before it creates files or calls a
+provider. To protect your own paid scripts the same way, call
+`conductor_eval.confirm_direct_evaluation()` and stop if it returns `False`.
 
-```text
-~/.conductor/
-└── eval/
-    └── evaluations/
-        └── <timestamp>_<run-name>_<uuid>/
-            └── run.log
-```
+## Data Directory
 
-The directory precedence, from highest to lowest, is:
+By default, Eval saves runs under `~/.conductor/eval/evaluations/`, wherever you
+start it from. Conductor projects share the `~/.conductor` root, and Eval uses
+its `eval` folder. The first of these that is set wins:
 
 1. `CONDUCTOR_EVAL_HOME`: the complete Eval data directory.
-2. `CONDUCTOR_HOME`: the suite root; Eval appends `eval`.
-3. `Path.home() / ".conductor" / "eval"`.
-
-Both environment-variable paths support `~` expansion. An explicit
-`Evaluator(output_dir=...)` remains narrower than these defaults and writes to
-the exact directory supplied.
-
-PowerShell examples:
+2. `CONDUCTOR_HOME`: the shared root; Eval appends `eval`.
+3. The default, `~/.conductor/eval`.
 
 ```powershell
-# Put every Conductor project's data beneath another suite root.
+# Move every Conductor project's data.
 $env:CONDUCTOR_HOME = "D:\ConductorData"
-# Eval now defaults to D:\ConductorData\eval\evaluations
+# Runs go to D:\ConductorData\eval\evaluations
 
-# Or override Eval alone with its complete project data directory.
+# Or move Eval's data alone.
 $env:CONDUCTOR_EVAL_HOME = "D:\ConductorEvalData"
-# Eval now defaults to D:\ConductorEvalData\evaluations
+# Runs go to D:\ConductorEvalData\evaluations
 ```
 
-Path resolution and package import do not create directories. Eval creates
-them only when it initializes its existing file logging or writes a run. This
-change does not move, overwrite, or delete existing checkout-local
-`evaluations/` or `runs/` directories; pass one explicitly as `output_dir` to
-continue portable or legacy operation.
+Both variables expand `~`. A relative path resolves against the current
+directory. `Evaluator(output_dir=...)` overrides all of these and writes runs
+directly into the directory you give it.
 
-Evaluation data can be large because every run retains Core generation
-artifacts and also copies report MIDI and messages; dashboard exports add HTML
-files. Storage grows with the number of cases, scales per case, roots, model
-variants and loops per task. Review
-and remove complete, unneeded runs manually; Eval performs no automatic
-migration or cleanup.
+Runs can grow large because each keeps Core's own copy of every generation
+beside the results. Eval never deletes runs, so remove the ones you no longer
+need by hand.

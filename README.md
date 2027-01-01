@@ -7,33 +7,29 @@ constraints. It runs evaluations through the public [conductor-core](https://git
 applies deterministic MIDI checks, saves results, and provides an optional
 **Plotly Dash** dashboard for analysis.
 
-## Documentation
-
-The detailed documentation is built with **MkDocs**:
-
-To preview the documentation locally, install the docs dependency group and
-start **MkDocs**:
-
-```powershell
-uv sync --locked --group docs
-uv run --locked --group docs mkdocs serve
-```
-
-Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) in your browser.
-
-**Alternatively**, [Read the documentation source](docs/index.md) as plain markdown.
-
 ## Setup
 
-For a short local setup, install the locked development environment and run
-the checks:
+With [uv](https://docs.astral.sh/uv/) installed, create the locked environment
+from the project directory:
 
 ```powershell
 uv sync --locked --all-extras
-uv run --locked --all-extras pytest -q
 ```
 
-See [getting started](docs/getting-started.md) for guidance on running an evaluation.
+Then follow [getting started](docs/getting-started.md) to run a first evaluation
+with a local model.
 
-See [analysis](docs/analysis.md) to run a dashboard displaying evaluation results.
+## Documentation
 
+- [Getting started](docs/getting-started.md): install, first evaluation, data locations
+- [Evaluation guide](docs/evaluation.md): cases, models, checks, and saved results
+- [Analysis](docs/analysis.md): the results dashboard
+- [Development](docs/development.md): validation and code layout
+- [Changelog](CHANGELOG.md)
+
+To browse the docs as a site, run the command below and open
+[http://127.0.0.1:8000/](http://127.0.0.1:8000/).
+
+```powershell
+uv run --locked --group docs mkdocs serve
+```

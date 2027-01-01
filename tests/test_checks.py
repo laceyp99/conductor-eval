@@ -447,7 +447,7 @@ def test_chord_progression_reads_rolled_chords(chords, passed):
 )
 def test_chord_progression_ignores_melody_with_its_own_release(chords, passed):
     notes = block_chord_notes(chords)
-    notes += [(74, 0, 1), (69, 4, 5), (71, 9, 10), (65, 13, 14)]  # off-chord tones
+    notes += [(74, 0, 1), (69, 4, 5), (71, 9, 10), (65, 13, 14)]  # melody notes
 
     result = check_progression(notes)
 
